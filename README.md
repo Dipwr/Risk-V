@@ -61,7 +61,7 @@ The primary goal of **Risk-V** is to build a complete, self-contained RISC-V com
 - **Memory & Video Subsystem**:
   - **Main RAM** (`bram_ram.sv`): 256 KB Block RAM initialized with boot payload (`BOOT_HEX`, default `"boot.mem"`).
   - **Dual-Port VRAM** (`vram.sv`): 256 KB true dual-port RAM holding two 128 KB 320x200 RGB565 framebuffers (Port A: CPU R/W, Port B: VGA Rasterizer).
-  - **Hardware VGA Controller** (`vga_controller.sv`): Multiplier-free address generator (`(y << 8) + (y << 6) + x`) with zero-LUT page concatenation (`{active_page, pixel_index[15:1]}`), VBlank page latching with software-selectable VSync bypass (`no_vsync` bit for immediate uncapped flips), synchronized `vblank` and `active_page` status outputs back to `clk_cpu`, 4x hardware pixel upscaling (320x200 -> 1280x800), and 2-stage registered `vga_r/g/b` + `vga_hs/vs` outputs for IOB packing.
+  - **Hardware VGA Controller** (`vga_controller.sv`): Multiplier-free address generator (`(y << 8) + (y << 6) + x`) with zero-LUT page concatenation (`{active_page, pixel_index[15:1]}`), VBlank page latching with software-selectable VSync bypass (`no_vsync` bit for immediate uncapped flips), synchronized `vblank` and `active_page` status outputs back to `clk_cpu`, 4x hardware pixel upscaling (320x200 -> 1280x800), and 2-stage registered 16-bit RGB565 `vga_r[4:0]/vga_g[5:0]/vga_b[4:0]` + `vga_hs/vs` outputs for IOB packing.
   - **UART Controller** (`uart.sv`): Parameterized `CLK_FREQ`/`BAUD` (default 115200 8N1), 64-byte LUTRAM-inferred RX and TX circular FIFOs, isolated RX shift register, stop-bit framing check and line-break recovery (`RX_WAIT_IDLE`), `ASYNC_REG` 2-FF RX synchronizer, sticky W1C error flags (`rx_overrun`, `rx_framing_err`), RX FIFO flush, and `tx_idle` status.
 
 ```
@@ -162,6 +162,7 @@ All applications under `Programs/apps/` build against both `single_cycle` and `m
 - `GoL`: Conway's Game of Life.
 - `bounce_sim`: Multi-ball Q16.16 physics simulation.
 - `dvd_bounce`: Double-buffered bouncing box test.
+- `vga_color_test`: RGB565 VGA & 16-bit DAC verification test (per-channel `R[4:0]`/`G[5:0]`/`B[4:0]` ramps, 16 walking-1 bit bars, 2D spectrum, and 65,536-color 1:1 grid).
 - `chronometer`: Interactive VGA & UART stopwatch exercising the 1 MHz CLINT timer (`mtime`/`mtimecmp`), 100 Hz Machine Timer Interrupts (`MTI`), lap timing, and `time`/`timeh` CSRs.
 - `freq_meter`: Precision CPU clock frequency (`Hz`/`MHz`) and instruction retirement rate (`IPS`/`MIPS`, `IPC`/`CPI`) meter using edge-aligned `time`, `cycle`, and `instret` CSRs plus on-demand 60-frame VGA VBlank cross-clock verification.
 - `profiler_workload`: PGO and simulator benchmark combining 3D rotation and procedural rendering.
@@ -289,7 +290,7 @@ Key simulator features:
 4. Configure two **Clocking Wizard** IP instances from the 100 MHz oscillator (`CLK100MHZ`, pin E3), both with `Primary → Source = No buffer` (so Vivado inserts a single shared `IBUF` on `CLK100MHZ`):
    - `clk_wiz_0` (Primitive: `PLL`): `clk_out1` = CPU clock (e.g., `84.0 MHz` verified ceiling — update `CPU_CLK_FREQ` parameter on `arty_a7_top` to match).
    - `clk_wiz_1` (Primitive: `MMCM`): `clk_out1` = `83.46 MHz` (pixel clock for 1280x800 @ 60 Hz).
-5. Add the Arty A7 constraint file (`.xdc`) mapping `CLK100MHZ` (E3, with `create_clock -period 10.000` uncommented), PMOD VGA headers (JB and JC), USB-UART (A9, D10), Reset Button (D9), and `set_max_delay -datapath_only` CDC constraints between `clk_out1_clk_wiz_0` and `clk_out1_clk_wiz_1` on `u_soc_top/u_vga_controller/*_sync_1_reg*` and `u_soc_top/*_sync_1_reg*`.
+5. Add the Arty A7 constraint file (`.xdc`) mapping `CLK100MHZ` (E3, with `create_clock -period 10.000` uncommented), ChipKit Arduino-style shield VGA headers (`ck_io26`–`ck_io41` for 16-bit RGB565 `vga_r[4:0]`/`vga_g[5:0]`/`vga_b[4:0]` and `ck_io12`/`ck_io13` for `vga_hs`/`vga_vs`, keeping all PMOD headers free), USB-UART (A9, D10), Reset Button (D9), and `set_max_delay -datapath_only` CDC constraints between `clk_out1_clk_wiz_0` and `clk_out1_clk_wiz_1` on `u_soc_top/u_vga_controller/*_sync_1_reg*` and `u_soc_top/*_sync_1_reg*`.
 6. Run Synthesis, Implementation, and Generate Bitstream.
 
 ---
@@ -319,7 +320,7 @@ Key simulator features:
   - [x] Official `riscv-tests` compliance runner (`Programs/riscv-compliance/`: 58 tests across `rv32ui`, `rv32um`, and `rv32mi`).
   - [x] Vivado bitstream synthesis & timing closure (closed at 94.0 MHz CPU / 83.46 MHz VGA with 0-cycle `eff_addr` bypass and tuned Vivado synthesis/implementation strategies; `ALUOut`/`MDR` staging evaluated and skipped to preserve CPI).
   - [x] Physical hardware bring-up and verification on Arty A7-100T silicon (`dvd_bounce`, `GoL`, `mandelbrot`, `wireframe`, `chronometer`, and `freq_meter` verified over UART + VGA at 94 MHz) — Phase 2 base hardware RTL complete.
-  - [ ] VGA color depth & DAC hardware upgrade (wire physical 12-bit RGB444 resistor-ladder DAC on Pmod VGA; optional full 16-bit RGB565 output via temporal/spatial dithering or 16-pin DAC in `vga_controller.sv`).
+  - [x] VGA color depth & DAC hardware upgrade (16-bit RGB565 output in `vga_controller.sv` on ChipKit shield headers `ck_io26`–`ck_io41` + `ck_io12`/`ck_io13`, wired to a physical 16-pin binary-weighted resistor DAC and verified on hardware with `vga_color_test`).
   - [x] Fast binary UART bootloader (`uart_boot`, CRC32 + VGA progress bar + `upload.py`, expanding user RAM to 248 KB), Preemptive FreeRTOS demo, and CoreMark/Dhrystone benchmarks.
   - [ ] M-mode RTOS hardware upgrades (target >= 80–84 MHz): [x] CLINT MMIO timer (`mtime`/`mtimecmp` + `MTI` + `mie`/`mip` + `time`/`timeh`), [x] UART RX & VBlank `MEI` interrupts, [x] MMIO soft-reset (`SYS_RESET`), and [ ] `WFI` (`cpu/multi-cycle/TODO.md`; bootloader write-protect deferred to Phase 3).
 - [ ] **Phase 3: RV32IM 5-Stage Pipelined Core**

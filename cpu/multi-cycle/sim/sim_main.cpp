@@ -275,21 +275,21 @@ void paste_clipboard() {
 }
 
 // ============================================================================
-// RGB565 -> VGA 4-BIT RGB444 -> ARGB8888 (MATCHES vga_controller.sv EXACTLY)
+// RGB565 -> VGA 16-BIT RGB565 -> ARGB8888 (MATCHES vga_controller.sv EXACTLY)
 // ============================================================================
-static inline uint32_t rgb444_to_argb8888(uint8_t r4, uint8_t g4, uint8_t b4) {
-	uint8_t r8 = static_cast<uint8_t>((r4 << 4) | r4);
-	uint8_t g8 = static_cast<uint8_t>((g4 << 4) | g4);
-	uint8_t b8 = static_cast<uint8_t>((b4 << 4) | b4);
+static inline uint32_t rgb565_to_argb8888(uint8_t r5, uint8_t g6, uint8_t b5) {
+	uint8_t r8 = static_cast<uint8_t>((r5 << 3) | (r5 >> 2));
+	uint8_t g8 = static_cast<uint8_t>((g6 << 2) | (g6 >> 4));
+	uint8_t b8 = static_cast<uint8_t>((b5 << 3) | (b5 >> 2));
 	return (0xFFU << 24) | (static_cast<uint32_t>(r8) << 16) |
 	       (static_cast<uint32_t>(g8) << 8) | static_cast<uint32_t>(b8);
 }
 
 static inline uint32_t rgb565_to_vga_argb8888(uint16_t px) {
-	uint8_t r4 = static_cast<uint8_t>((px >> 12) & 0xFU);
-	uint8_t g4 = static_cast<uint8_t>((px >> 7) & 0xFU);
-	uint8_t b4 = static_cast<uint8_t>((px >> 1) & 0xFU);
-	return rgb444_to_argb8888(r4, g4, b4);
+	uint8_t r5 = static_cast<uint8_t>((px >> 11) & 0x1FU);
+	uint8_t g6 = static_cast<uint8_t>((px >> 5) & 0x3FU);
+	uint8_t b5 = static_cast<uint8_t>(px & 0x1FU);
+	return rgb565_to_argb8888(r5, g6, b5);
 }
 
 uint32_t g_rgb565_to_vga_lut[65536];
@@ -570,8 +570,8 @@ public:
 		std::fill(std::begin(back_fb_), std::end(back_fb_), 0xFF000000U);
 	}
 
-	void on_vga_posedge(uint8_t hs, uint8_t vs, uint8_t r4, uint8_t g4,
-	                    uint8_t b4) {
+	void on_vga_posedge(uint8_t hs, uint8_t vs, uint8_t r5, uint8_t g6,
+	                    uint8_t b5) {
 		// VSync falling edge marks start of vertical back porch (line 804 -> vy=0)
 		if (prev_vs_ == 1 && vs == 0) {
 			vy_ = 0;
@@ -605,7 +605,7 @@ public:
 			if (((ax & 3) == 0) && ((ay & 3) == 0)) {
 				int fx = ax >> 2;
 				int fy = ay >> 2;
-				back_fb_[fy * FB_WIDTH + fx] = rgb444_to_argb8888(r4, g4, b4);
+				back_fb_[fy * FB_WIDTH + fx] = rgb565_to_argb8888(r5, g6, b5);
 			}
 		}
 

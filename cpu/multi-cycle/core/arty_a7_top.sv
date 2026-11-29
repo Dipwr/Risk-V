@@ -7,12 +7,12 @@ module arty_a7_top #(
 	input  logic       CLK100MHZ,    // pin E3 (100 mhz crystal oscillator)
 	input  logic       btn_rst,      // pin D9 (BTN0 push button, active-high)
 
-	//pmod vga pins (headers jb & jc)
+	//vga rgb565 pins (chipkit shield headers)
 	output logic       vga_hs,
 	output logic       vga_vs,
-	output logic [3:0] vga_r,
-	output logic [3:0] vga_g,
-	output logic [3:0] vga_b,
+	output logic [4:0] vga_r,
+	output logic [5:0] vga_g,
+	output logic [4:0] vga_b,
 
 	//usb-uart bridge pins (corrected direction)
 	input  logic       uart_rx_pin,  // pin A9  (PC TX -> FPGA RX)

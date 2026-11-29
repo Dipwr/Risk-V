@@ -13,12 +13,12 @@ module vga_controller (
 	output logic [15:0] vram_addr,
 	input  logic [31:0] vram_data,
 
-	//physical vga output pins
+	//physical vga output pins (rgb565)
 	output logic        vga_hs,
 	output logic        vga_vs,
-	output logic [3:0]  vga_r,
-	output logic [3:0]  vga_g,
-	output logic [3:0]  vga_b
+	output logic [4:0]  vga_r,
+	output logic [5:0]  vga_g,
+	output logic [4:0]  vga_b
 );
 	//vesa 1280x800 @ 60hz cvt timing parameters
 	localparam int H_ACTIVE = 1280;
@@ -136,15 +136,15 @@ module vga_controller (
 		if (rst) begin
 			vga_hs <= 1'b1;
 			vga_vs <= 1'b0;
-			vga_r  <= 4'h0;
-			vga_g  <= 4'h0;
-			vga_b  <= 4'h0;
+			vga_r  <= 5'd0;
+			vga_g  <= 6'd0;
+			vga_b  <= 5'd0;
 		end else begin
 			vga_hs <= pipe_hs;
 			vga_vs <= pipe_vs;
-			vga_r  <= pipe_active ? current_pixel[15:12] : 4'h0;
-			vga_g  <= pipe_active ? current_pixel[10:7]  : 4'h0;
-			vga_b  <= pipe_active ? current_pixel[4:1]   : 4'h0;
+			vga_r  <= pipe_active ? current_pixel[15:11] : 5'd0;
+			vga_g  <= pipe_active ? current_pixel[10:5]  : 6'd0;
+			vga_b  <= pipe_active ? current_pixel[4:0]   : 5'd0;
 		end
 	end
 

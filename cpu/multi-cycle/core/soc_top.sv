@@ -12,12 +12,12 @@ module soc_top #(
 	input logic rst_cpu,    // synchronous reset in clk_cpu domain
 	input logic rst_vga,    // synchronous reset in clk_vga domain
 
-	//physical pmod vga pins
+	//physical vga pins (rgb565)
 	output logic        vga_hs,
 	output logic        vga_vs,
-	output logic [3:0]  vga_r,
-	output logic [3:0]  vga_g,
-	output logic [3:0]  vga_b,
+	output logic [4:0]  vga_r,
+	output logic [5:0]  vga_g,
+	output logic [4:0]  vga_b,
 
 	//physical uart pins
 	input  logic        uart_rx,
