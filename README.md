@@ -157,8 +157,9 @@ The multi-cycle core (`rv32_core.sv`) decouples control (`control_fsm.sv`) from 
 All applications under `Programs/apps/` build against both `single_cycle` and `multi_cycle` targets via `bsp.h`:
 - `test_suite`: RV32IM architectural verification suite (102 base + multiply tests; optional divider tests).
 - `wireframe`: 3D matrix rotation & Bresenham wireframe renderer with live VSync ON/OFF toggle (`v`) (models in `Programs/assets/3d/`).
-- `fluid_sim`: 2D Eulerian wind tunnel & pressure fluid solver.
-- `mandelbrot`: Fixed-point Mandelbrot fractal explorer with cosine palettes.
+- `renderer3d`: Textured & Blinn-Phong lit 3D Utah Teapot renderer with 16-bit Z-buffer, backface culling, 4 procedural 64x64 RGB565 textures (`Delft`, `Mahogany`, `Jade`, `Copper`), and 5 render modes (`Tex+Lit`, `Gouraud`, `Flat`, `TexUnlit`, `Wire`).
+- `fluid_sim`: Optimized 2D Eulerian wind tunnel CFD solver (division-free SOR + zero-copy buffer swaps) with 5 RGB565 views (`Inferno`, `Vorticity`, `Pressure`, `Speed`, `Ink`), 4 obstacle shapes (`Cylinder`, `Airfoil`, `Square`, `Twin`), and bilinear 160x100 upscaling.
+- `mandelbrot`: Q10.22 fixed-point Mandelbrot & Julia set explorer with smooth log2 RGB565 coloring, 6 2048-step palettes, instant recoloring, live palette cycling, 6 Julia presets + `c` nudging, and 2x2 SSAA.
 - `GoL`: Conway's Game of Life.
 - `bounce_sim`: Multi-ball Q16.16 physics simulation.
 - `dvd_bounce`: Double-buffered bouncing box test.
