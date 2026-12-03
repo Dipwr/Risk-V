@@ -54,7 +54,7 @@ The primary goal of **Risk-V** is to build a complete, self-contained RISC-V com
 - **Target Hardware**: Digilent Arty A7-100T (Xilinx Artix-7 `XC7A100T`, 135 BRAMs — required for 512 KB total on-chip RAM + VRAM).
 - **Core RTL**: Written in modular SystemVerilog (`cpu/multi-cycle/core/`) using synchronous resets across all sequential logic for Xilinx 7-series primitive packing (`DSP48E1`, `RAMB36E1`, `RAM32M`/`RAM64M`).
 - **Clock Domains & Reset Architecture**:
-  - `clk_cpu` (parameterized `CPU_CLK_FREQ`, default `84 MHz` in `arty_a7_top.sv`): Core logic, BRAM, UART, MMIO, generated via Xilinx Clocking Wizard (`clk_wiz_0`, PLL).
+  - `clk_cpu` (parameterized `CPU_CLK_FREQ`, default `94 MHz` in `arty_a7_top.sv`): Core logic, BRAM, UART, MMIO, generated via Xilinx Clocking Wizard (`clk_wiz_0`, PLL).
   - `clk_vga` (`83.46 MHz`): VESA 1280x800 @ 60 Hz CVT pixel clock, generated via a separate Xilinx Clocking Wizard (`clk_wiz_1`, MMCM) so CPU frequency scaling does not alter VGA timing.
   - Both clock wizards are fed from the onboard 100 MHz oscillator (`CLK100MHZ`) and kept continuously running (`.reset(1'b0)`) so `BTN0` never stops or glitches clocks; `clk_locked` combines `clk_cpu_locked && clk_vga_locked`.
   - Per-domain async-assert / sync-deassert reset synchronizers (`rst_cpu`, `rst_vga`) in `arty_a7_top.sv` driven by `btn_rst || !clk_locked`.
@@ -169,7 +169,8 @@ All applications under `Programs/apps/` build against both `single_cycle` and `m
 - `profiler_workload`: PGO and simulator benchmark combining 3D rotation and procedural rendering.
 - `riscv-compliance` (`Programs/riscv-compliance/build_compliance.sh`, Phase 2 target): Bare-metal visual runner for 58 official `riscv-tests` ISA compliance tests (`rv32ui` 40, `rv32um` 8, `rv32mi` 10) with live VGA tile grid and `cycle`-CSR timing.
 
-Additional Phase 2 (`multi_cycle`) suites built with on-demand upstream sources (`Programs/third_party/`, gitignored):
+Additional Phase 2 (`multi_cycle`) suites & OS:
+- **RiskOS (`Programs/riskos/`)**: Self-contained `ECALL` microkernel shell OS (`build_riskos.sh`) featuring a 53×25 RGB565 VGA text console mirrored to UART, hierarchical `ramfs` (96 KB block pool + boot `initrd`), full-screen `edit` text editor, `rx` live UART file transfer (`tools/send_file.py`), `Ctrl+C`/exception crash recovery, and native `RKEX` userland apps in `/bin/` (`hello`, `wc`, `grep`, `sysinfo`, `crash`, `gol`).
 - **RISC-V Official Compliance (`Programs/riscv-compliance/`)**: Visual 58-test `riscv-tests` runner (`rv32ui`, `rv32um`, `rv32mi`).
 - **Preemptive FreeRTOS (`Programs/freertos_demo/`)**: Upstream `FreeRTOS-Kernel` V11.1.0 (`portable/GCC/RISC-V`) running 3 concurrent tasks (`vAnimTask`, `vTelemetryTask`, `vConsoleTask`) with preemptive CLINT Machine Timer Interrupts (`1000 Hz` tick, `vTaskDelay()`, blocking `xQueueReceive()`), VGA animation + HUD, and UART telemetry.
 - **CPU Benchmarks (`Programs/benchmarks/`)** (measured at `-O2`, 84 MHz target clock):
@@ -192,7 +193,7 @@ Risk-V/
 │   │   ├── digital/               # Digital logic schematics (.dig files)
 │   │   └── verilog/               # Verilog export & Verilator SDL2 testbench
 │   └── multi-cycle/               # Phase 2: Multi-Cycle FPGA Core
-│       ├── TODO.md                # Phase 2 RTOS/interrupt backlog (84 MHz timing closed)
+│       ├── TODO.md                # Phase 2 completion status (94 MHz timing closed)
 │       ├── core/                  # SystemVerilog RTL implementation
 │       │   ├── rv32_pkg.sv        # Package with opcodes, funct3/7/12, CSRs, causes, ALU & FSM types
 │       │   ├── rv32_core.sv       # CPU core top (links FSM & Datapath)
@@ -230,6 +231,7 @@ Risk-V/
     ├── benchmarks/                # CoreMark & Dhrystone 2.2 benchmark wrappers
     ├── bootloaders/               # uart_boot (multi_cycle), Wozmon (single_cycle) & asm demos
     ├── freertos_demo/             # Preemptive FreeRTOS V11.1.0 (CLINT MTI) VGA + UART demo
+    ├── riskos/                    # Phase 2 microkernel shell OS (ramfs, VGA console, editor, /bin apps)
     ├── riscv-compliance/          # Official riscv-tests visual runner (rv32ui/rv32um/rv32mi)
     ├── assets/3d/                 # 3D models (OBJ) and C array converter
     └── tools/                     # upload.py, bin2hex.py, paste.py, serialpaste.py
@@ -289,10 +291,10 @@ Key simulator features:
 2. Create an RTL project targeting `xc7a100tcsg324-1`.
 3. Add all SystemVerilog files from `cpu/multi-cycle/core/` (including `mul_unit.sv`, `div_unit.sv`, and `csr_unit.sv`).
 4. Configure two **Clocking Wizard** IP instances from the 100 MHz oscillator (`CLK100MHZ`, pin E3), both with `Primary → Source = No buffer` (so Vivado inserts a single shared `IBUF` on `CLK100MHZ`):
-   - `clk_wiz_0` (Primitive: `PLL`): `clk_out1` = CPU clock (e.g., `84.0 MHz` verified ceiling — update `CPU_CLK_FREQ` parameter on `arty_a7_top` to match).
+   - `clk_wiz_0` (Primitive: `PLL`): `clk_out1` = CPU clock (e.g., `94.0 MHz` verified ceiling — update `CPU_CLK_FREQ` parameter on `arty_a7_top` to match).
    - `clk_wiz_1` (Primitive: `MMCM`): `clk_out1` = `83.46 MHz` (pixel clock for 1280x800 @ 60 Hz).
-5. Add the Arty A7 constraint file (`.xdc`) mapping `CLK100MHZ` (E3, with `create_clock -period 10.000` uncommented), ChipKit Arduino-style shield VGA headers (`ck_io26`–`ck_io41` for 16-bit RGB565 `vga_r[4:0]`/`vga_g[5:0]`/`vga_b[4:0]` and `ck_io12`/`ck_io13` for `vga_hs`/`vga_vs`, keeping all PMOD headers free), USB-UART (A9, D10), Reset Button (D9), and `set_max_delay -datapath_only` CDC constraints between `clk_out1_clk_wiz_0` and `clk_out1_clk_wiz_1` on `u_soc_top/u_vga_controller/*_sync_1_reg*` and `u_soc_top/*_sync_1_reg*`.
-6. Run Synthesis, Implementation, and Generate Bitstream.
+5. Add the Arty A7 constraint file (`.xdc`) mapping `CLK100MHZ` (E3, with `create_clock -period 10.000` uncommented), ChipKit Arduino-style shield VGA headers (`ck_io26`–`ck_io41` for 16-bit RGB565 `vga_r[4:0]`/`vga_g[5:0]`/`vga_b[4:0]` and `ck_io12`/`ck_io13` for `vga_hs`/`vga_vs`, keeping all PMOD headers free), USB-UART (A9, D10), Reset Button (D9), `set_max_delay -datapath_only` CDC constraints between `clk_out1_clk_wiz_0` and `clk_out1_clk_wiz_1` on `u_soc_top/u_vga_controller/*_sync_1_reg*` and `u_soc_top/*_sync_1_reg*`, and optionally the QSPI boot properties (`CFGBVS VCCO`, `CONFIG_VOLTAGE 3.3`, `BITSTREAM.GENERAL.COMPRESS TRUE`, `CONFIG_MODE SPIx4`, `BITSTREAM.CONFIG.SPI_BUSWIDTH 4`, `BITSTREAM.CONFIG.CONFIGRATE 33`, `BITSTREAM.CONFIG.SPI_FALL_EDGE YES`).
+6. Run Synthesis, Implementation, and Generate Bitstream (enable `-bin_file` in Bitstream Settings if flashing onboard QSPI `s25fl128sxxxxxx0-spi-x1_x2_x4` with `JP1` populated).
 
 ---
 
@@ -306,7 +308,7 @@ Key simulator features:
   - [x] Wozmon interactive bootloader.
   - [x] Bare-metal C toolchain with Newlib-nano syscalls.
   - [x] Bare-metal application & test suite (`test_suite`, `wireframe`, `fluid_sim`, `mandelbrot`, `GoL`, `bounce_sim`, `dvd_bounce`, `profiler_workload`).
-- [ ] **Phase 2: Multi-Cycle FPGA SoC Architecture**
+- [x] **Phase 2: Multi-Cycle FPGA SoC Architecture**
   - [x] Modular SystemVerilog rewrite.
   - [x] Multi-cycle FSM control logic (`control_fsm.sv`) & STA false-path decoupling (`ir` vs `mem_rdata`).
   - [x] Complete RV32IM datapath (`datapath.sv`) with dedicated 4-stage `DSP48E1` `mul_unit.sv` and 32-step `div_unit.sv`.
@@ -323,13 +325,15 @@ Key simulator features:
   - [x] Physical hardware bring-up and verification on Arty A7-100T silicon (`dvd_bounce`, `GoL`, `mandelbrot`, `wireframe`, `chronometer`, and `freq_meter` verified over UART + VGA at 94 MHz) — Phase 2 base hardware RTL complete.
   - [x] VGA color depth & DAC hardware upgrade (16-bit RGB565 output in `vga_controller.sv` on ChipKit shield headers `ck_io26`–`ck_io41` + `ck_io12`/`ck_io13`, wired to a physical 16-pin binary-weighted resistor DAC and verified on hardware with `vga_color_test`).
   - [x] Fast binary UART bootloader (`uart_boot`, CRC32 + VGA progress bar + `upload.py`, expanding user RAM to 248 KB), Preemptive FreeRTOS demo, and CoreMark/Dhrystone benchmarks.
-  - [ ] M-mode RTOS hardware upgrades (target >= 80–84 MHz): [x] CLINT MMIO timer (`mtime`/`mtimecmp` + `MTI` + `mie`/`mip` + `time`/`timeh`), [x] UART RX & VBlank `MEI` interrupts, [x] MMIO soft-reset (`SYS_RESET`), and [ ] `WFI` (`cpu/multi-cycle/TODO.md`; bootloader write-protect deferred to Phase 3).
+  - [x] M-mode RTOS & interrupt upgrades: CLINT MMIO timer (`mtime`/`mtimecmp` + `MTI` + `mie`/`mip` + `time`/`timeh`), UART RX & VBlank `MEI` interrupts, and MMIO soft-reset (`SYS_RESET`).
+  - [x] Persistent QSPI flash boot on Arty A7-100T (`s25fl128s`, compressed `SPIx4` @ 33 MHz with `SPI_FALL_EDGE YES`).
 - [ ] **Phase 3: RV32IM 5-Stage Pipelined Core**
   - [ ] Pipeline stage registers (`IF/ID`, `ID/EX`, `EX/MEM`, `MEM/WB` register slices).
   - [ ] Hazard detection unit (load-use hazard detection, PC and `IF/ID` stall generation).
   - [ ] Bypass / forwarding unit (`EX/MEM` to EX and `MEM/WB` to EX forwarding).
   - [ ] Control hazard resolution (EX-stage branch target computation and `IF/ID` / `ID/EX` pipeline flush on mispredicts).
-  - [ ] Peripheral & storage expansion (PMOD SD card / SPI persistent storage, QSPI flash, and expanded I/O).
+  - [ ] `WFI` low-power / interrupt-wait instruction (`FUNCT12_WFI`).
+  - [ ] Peripheral & storage expansion (MMIO SPI Master for SD Card PMOD persistent storage, QSPI flash, and expanded I/O).
 - [ ] **Phase 4: RV64 Core, Virtual Memory & Linux Boot**
   - [ ] 64-bit datapath scaling (`XLEN=64` PC, 32 × 64-bit register file, 64-bit ALU + `ADDW`/`SUBW`/`SLLW`, double-word `LD`/`SD`).
   - [ ] Privileged architecture (S-Mode/U-Mode CSRs `stvec`/`sepc`/`scause`/`sstatus`/`stval`, `SRET`, trap delegation `mideleg`/`medeleg`, and `CLINT`/`PLIC` interrupts).

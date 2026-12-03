@@ -1,0 +1,7 @@
+Welcome to RiskOS!
+Try running:
+  cat /docs/readme.txt
+  wc /docs/readme.txt
+  grep ramfs /docs/readme.txt
+  edit /home/notes.txt
+  gol
