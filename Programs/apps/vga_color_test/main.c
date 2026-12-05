@@ -18,127 +18,17 @@
  */
 
 #include "bsp.h"
+#include "gfx.h"
 #include <stdint.h>
 
-#define MAKE_RGB565(r, g, b) \
-  ((uint16_t)((((uint32_t)(r) & 0x1FU) << 11) | (((uint32_t)(g) & 0x3FU) << 5) | ((uint32_t)(b) & 0x1FU)))
-
-#define COLOR_BLACK   MAKE_RGB565(0, 0, 0)
-#define COLOR_WHITE   MAKE_RGB565(31, 63, 31)
-#define COLOR_RED     MAKE_RGB565(31, 0, 0)
-#define COLOR_GREEN   MAKE_RGB565(0, 63, 0)
-#define COLOR_BLUE    MAKE_RGB565(0, 0, 31)
-#define COLOR_YELLOW  MAKE_RGB565(31, 63, 0)
-#define COLOR_CYAN    MAKE_RGB565(0, 63, 31)
-#define COLOR_MAGENTA MAKE_RGB565(31, 0, 31)
-
-/* Compact 5x7 font (ASCII 32..95) */
-static const uint8_t font5x7[64][5] = {
-	{0x00,0x00,0x00,0x00,0x00}, /* ' ' */
-	{0x00,0x00,0x5F,0x00,0x00}, /* '!' */
-	{0x00,0x07,0x00,0x07,0x00}, /* '"' */
-	{0x14,0x7F,0x14,0x7F,0x14}, /* '#' */
-	{0x24,0x2A,0x7F,0x2A,0x12}, /* '$' */
-	{0x23,0x13,0x08,0x64,0x62}, /* '%' */
-	{0x36,0x49,0x55,0x22,0x50}, /* '&' */
-	{0x00,0x05,0x03,0x00,0x00}, /* ''' */
-	{0x00,0x1C,0x22,0x41,0x00}, /* '(' */
-	{0x00,0x41,0x22,0x1C,0x00}, /* ')' */
-	{0x14,0x08,0x3E,0x08,0x14}, /* '*' */
-	{0x08,0x08,0x3E,0x08,0x08}, /* '+' */
-	{0x00,0x50,0x30,0x00,0x00}, /* ',' */
-	{0x08,0x08,0x08,0x08,0x08}, /* '-' */
-	{0x00,0x60,0x60,0x00,0x00}, /* '.' */
-	{0x20,0x10,0x08,0x04,0x02}, /* '/' */
-	{0x3E,0x51,0x49,0x45,0x3E}, /* '0' */
-	{0x00,0x42,0x7F,0x40,0x00}, /* '1' */
-	{0x42,0x61,0x51,0x49,0x46}, /* '2' */
-	{0x21,0x41,0x45,0x4B,0x31}, /* '3' */
-	{0x18,0x14,0x12,0x7F,0x10}, /* '4' */
-	{0x27,0x45,0x45,0x45,0x39}, /* '5' */
-	{0x3C,0x4A,0x49,0x49,0x30}, /* '6' */
-	{0x01,0x71,0x09,0x05,0x03}, /* '7' */
-	{0x36,0x49,0x49,0x49,0x36}, /* '8' */
-	{0x06,0x49,0x49,0x29,0x1E}, /* '9' */
-	{0x00,0x36,0x36,0x00,0x00}, /* ':' */
-	{0x00,0x56,0x36,0x00,0x00}, /* ';' */
-	{0x08,0x14,0x22,0x41,0x00}, /* '<' */
-	{0x14,0x14,0x14,0x14,0x14}, /* '=' */
-	{0x00,0x41,0x22,0x14,0x08}, /* '>' */
-	{0x02,0x01,0x51,0x09,0x06}, /* '?' */
-	{0x32,0x49,0x79,0x41,0x3E}, /* '@' */
-	{0x7E,0x11,0x11,0x11,0x7E}, /* 'A' */
-	{0x7F,0x49,0x49,0x49,0x36}, /* 'B' */
-	{0x3E,0x41,0x41,0x41,0x22}, /* 'C' */
-	{0x7F,0x41,0x41,0x22,0x1C}, /* 'D' */
-	{0x7F,0x49,0x49,0x49,0x41}, /* 'E' */
-	{0x7F,0x09,0x09,0x09,0x01}, /* 'F' */
-	{0x3E,0x41,0x49,0x49,0x7A}, /* 'G' */
-	{0x7F,0x08,0x08,0x08,0x7F}, /* 'H' */
-	{0x00,0x41,0x7F,0x41,0x00}, /* 'I' */
-	{0x20,0x40,0x41,0x3F,0x01}, /* 'J' */
-	{0x7F,0x08,0x14,0x22,0x41}, /* 'K' */
-	{0x7F,0x40,0x40,0x40,0x40}, /* 'L' */
-	{0x7F,0x02,0x0C,0x02,0x7F}, /* 'M' */
-	{0x7F,0x04,0x08,0x10,0x7F}, /* 'N' */
-	{0x3E,0x41,0x41,0x41,0x3E}, /* 'O' */
-	{0x7F,0x09,0x09,0x09,0x06}, /* 'P' */
-	{0x3E,0x41,0x51,0x21,0x5E}, /* 'Q' */
-	{0x7F,0x09,0x19,0x29,0x46}, /* 'R' */
-	{0x46,0x49,0x49,0x49,0x31}, /* 'S' */
-	{0x01,0x01,0x7F,0x01,0x01}, /* 'T' */
-	{0x3F,0x40,0x40,0x40,0x3F}, /* 'U' */
-	{0x1F,0x20,0x40,0x20,0x1F}, /* 'V' */
-	{0x3F,0x40,0x38,0x40,0x3F}, /* 'W' */
-	{0x63,0x14,0x08,0x14,0x63}, /* 'X' */
-	{0x07,0x08,0x70,0x08,0x07}, /* 'Y' */
-	{0x61,0x51,0x49,0x45,0x43}, /* 'Z' */
-	{0x00,0x7F,0x41,0x41,0x00}, /* '[' */
-	{0x02,0x04,0x08,0x10,0x20}, /* '\' */
-	{0x00,0x41,0x41,0x7F,0x00}, /* ']' */
-	{0x04,0x02,0x01,0x02,0x04}, /* '^' */
-	{0x40,0x40,0x40,0x40,0x40}, /* '_' */
-};
-
-static void draw_char(volatile uint16_t *vram, int x, int y, char c, uint16_t fg) {
-	if (c >= 'a' && c <= 'z') {
-		c = (char)(c - 'a' + 'A');
-	}
-	if (c < 32 || c > 95) {
-		c = '?';
-	}
-	const uint8_t *glyph = font5x7[c - 32];
-	for (int col = 0; col < 5; col++) {
-		uint8_t bits = glyph[col];
-		int px = x + col;
-		if (px < 0 || px >= SCREEN_WIDTH) {
-			continue;
-		}
-		for (int row = 0; row < 7; row++) {
-			if (bits & (1U << row)) {
-				int py = y + row;
-				if (py >= 0 && py < SCREEN_HEIGHT) {
-					vram[(uint32_t)py * SCREEN_WIDTH + (uint32_t)px] = fg;
-				}
-			}
-		}
-	}
-}
-
-static void draw_text(volatile uint16_t *vram, int x, int y, const char *s, uint16_t fg) {
-	while (*s) {
-		draw_char(vram, x, y, *s++, fg);
-		x += 6;
-	}
-}
-
-static void fill_screen(volatile uint16_t *vram, uint16_t color) {
-	uint32_t pair = ((uint32_t)color << 16) | (uint32_t)color;
-	volatile uint32_t *vram32 = (volatile uint32_t *)vram;
-	for (int i = 0; i < (PAGE_PIXELS / 2); i++) {
-		vram32[i] = pair;
-	}
-}
+#define COLOR_BLACK   GFX_BLACK
+#define COLOR_WHITE   GFX_WHITE
+#define COLOR_RED     GFX_RED
+#define COLOR_GREEN   GFX_GREEN
+#define COLOR_BLUE    GFX_BLUE
+#define COLOR_YELLOW  GFX_YELLOW
+#define COLOR_CYAN    GFX_CYAN
+#define COLOR_MAGENTA GFX_MAGENTA
 
 /* Fast integer HSV-to-RGB565 spectrum renderer (precomputes hue row once) */
 static void render_spectrum(volatile uint16_t *vram, int y_start) {
@@ -170,7 +60,7 @@ static void render_spectrum(volatile uint16_t *vram, int y_start) {
 				uint32_t r8 = (base_r[x] * val) >> 8;
 				uint32_t g8 = (base_g[x] * val) >> 8;
 				uint32_t b8 = (base_b[x] * val) >> 8;
-				row[x] = MAKE_RGB565(r8 >> 3, g8 >> 2, b8 >> 3);
+				row[x] = RGB565(r8 >> 3, g8 >> 2, b8 >> 3);
 			}
 		} else {
 			uint32_t tint = (uint32_t)(((y_rel - 43) * 256) / 44);
@@ -178,7 +68,7 @@ static void render_spectrum(volatile uint16_t *vram, int y_start) {
 				uint32_t r8 = base_r[x] + (((255U - base_r[x]) * tint) >> 8);
 				uint32_t g8 = base_g[x] + (((255U - base_g[x]) * tint) >> 8);
 				uint32_t b8 = base_b[x] + (((255U - base_b[x]) * tint) >> 8);
-				row[x] = MAKE_RGB565(r8 >> 3, g8 >> 2, b8 >> 3);
+				row[x] = RGB565(r8 >> 3, g8 >> 2, b8 >> 3);
 			}
 		}
 	}
@@ -191,28 +81,28 @@ static void render_dac_test_card(int page) {
 	for (int y = 0; y < 18; y++) {
 		volatile uint16_t *row = &vram[y * SCREEN_WIDTH];
 		for (int x = 0; x < SCREEN_WIDTH; x++) {
-			row[x] = MAKE_RGB565(x / 10, 0, 0);
+			row[x] = RGB565(x / 10, 0, 0);
 		}
 	}
-	draw_text(vram, 4, 5, "R[4:0] 0..31", COLOR_WHITE);
+	gfx_draw_str_5x7(page, 4, 5, "R[4:0] 0..31", COLOR_WHITE, 1);
 
 	/* 2. Green 64-level ramp (y = 18..35, 5 px per step) */
 	for (int y = 18; y < 36; y++) {
 		volatile uint16_t *row = &vram[y * SCREEN_WIDTH];
 		for (int x = 0; x < SCREEN_WIDTH; x++) {
-			row[x] = MAKE_RGB565(0, x / 5, 0);
+			row[x] = RGB565(0, x / 5, 0);
 		}
 	}
-	draw_text(vram, 4, 23, "G[5:0] 0..63", COLOR_WHITE);
+	gfx_draw_str_5x7(page, 4, 23, "G[5:0] 0..63", COLOR_WHITE, 1);
 
 	/* 3. Blue 32-level ramp (y = 36..53, 10 px per step) */
 	for (int y = 36; y < 54; y++) {
 		volatile uint16_t *row = &vram[y * SCREEN_WIDTH];
 		for (int x = 0; x < SCREEN_WIDTH; x++) {
-			row[x] = MAKE_RGB565(0, 0, x / 10);
+			row[x] = RGB565(0, 0, x / 10);
 		}
 	}
-	draw_text(vram, 4, 41, "B[4:0] 0..31", COLOR_WHITE);
+	gfx_draw_str_5x7(page, 4, 41, "B[4:0] 0..31", COLOR_WHITE, 1);
 
 	/* 4. Grayscale 64-step luminance ramp (y = 54..71) */
 	for (int y = 54; y < 72; y++) {
@@ -220,10 +110,10 @@ static void render_dac_test_card(int page) {
 		for (int x = 0; x < SCREEN_WIDTH; x++) {
 			int rb = x / 10;
 			int g  = x / 5;
-			row[x] = MAKE_RGB565(rb, g, rb);
+			row[x] = RGB565(rb, g, rb);
 		}
 	}
-	draw_text(vram, 4, 59, "GRAYSCALE", COLOR_WHITE);
+	gfx_draw_str_5x7(page, 4, 59, "GRAYSCALE", COLOR_WHITE, 1);
 
 	/* 5. Walking-1 DAC Bit Header + 16 isolated bit bars (y = 72..99) */
 	for (int y = 72; y < 80; y++) {
@@ -238,10 +128,10 @@ static void render_dac_test_card(int page) {
 		"B0", "B1", "B2", "B3", "B4"
 	};
 	for (int c = 0; c < 16; c++) {
-		uint16_t lbl_col = (c < 5) ? MAKE_RGB565(31, 16, 16) :
-		                   (c < 11) ? MAKE_RGB565(16, 63, 16) :
-		                              MAKE_RGB565(16, 24, 31);
-		draw_text(vram, c * 20 + 4, 72, bit_labels[c], lbl_col);
+		uint16_t lbl_col = (c < 5) ? RGB565(31, 16, 16) :
+		                   (c < 11) ? RGB565(16, 63, 16) :
+		                              RGB565(16, 24, 31);
+		gfx_draw_str_5x7(page, c * 20 + 4, 72, bit_labels[c], lbl_col, 1);
 	}
 	for (int y = 80; y < 100; y++) {
 		volatile uint16_t *row = &vram[y * SCREEN_WIDTH];
@@ -251,11 +141,11 @@ static void render_dac_test_card(int page) {
 			if (local_x == 19) {
 				row[x] = COLOR_BLACK;
 			} else if (col < 5) {
-				row[x] = MAKE_RGB565(1U << col, 0, 0);
+				row[x] = RGB565(1U << col, 0, 0);
 			} else if (col < 11) {
-				row[x] = MAKE_RGB565(0, 1U << (col - 5), 0);
+				row[x] = RGB565(0, 1U << (col - 5), 0);
 			} else {
-				row[x] = MAKE_RGB565(0, 0, 1U << (col - 11));
+				row[x] = RGB565(0, 0, 1U << (col - 11));
 			}
 		}
 	}
@@ -274,7 +164,7 @@ static void render_dac_test_card(int page) {
 
 	/* 7. Full 2D RGB565 Spectrum (y = 112..199) */
 	render_spectrum(vram, 112);
-	draw_text(vram, 4, 190, "RGB565 16-BIT TEST", COLOR_BLACK);
+	gfx_draw_str_5x7(page, 4, 190, "RGB565 16-BIT TEST", COLOR_BLACK, 1);
 }
 
 /* 60 tiles of 32x32 (R x B) = 61,440 unique colors per frame; g_offset=0 or 4 covers all 65,536 */
@@ -289,7 +179,7 @@ static void render_all_65536_grid(int page, int g_offset) {
 				int g = g_offset + ty * 10 + tx;
 				int base_x = tx * 32;
 				for (int px = 0; px < 32; px++) {
-					row[base_x + px] = MAKE_RGB565(px, g, py);
+					row[base_x + px] = RGB565(px, g, py);
 				}
 			}
 		}
@@ -302,9 +192,9 @@ static void render_all_65536_grid(int page, int g_offset) {
 		}
 	}
 	if (g_offset == 0) {
-		draw_text(vram, 4, 192, "ALL 65536 RGB565 TILES  G=00..59 (R=X,B=Y)", COLOR_WHITE);
+		gfx_draw_str_5x7(page, 4, 192, "ALL 65536 RGB565 TILES  G=00..59 (R=X,B=Y)", COLOR_WHITE, 1);
 	} else {
-		draw_text(vram, 4, 192, "ALL 65536 RGB565 TILES  G=04..63 (R=X,B=Y)", COLOR_WHITE);
+		gfx_draw_str_5x7(page, 4, 192, "ALL 65536 RGB565 TILES  G=04..63 (R=X,B=Y)", COLOR_WHITE, 1);
 	}
 }
 
@@ -318,7 +208,7 @@ static const SolidPattern solid_patterns[] = {
 	{"GREEN 0,63,0   (0x07E0)", COLOR_GREEN},
 	{"BLUE  0,0,31   (0x001F)", COLOR_BLUE},
 	{"WHITE 31,63,31 (0xFFFF)", COLOR_WHITE},
-	{"GRAY  15,31,15 (0x7BEF)", MAKE_RGB565(15, 31, 15)},
+	{"GRAY  15,31,15 (0x7BEF)", RGB565(15, 31, 15)},
 	{"YELLOW         (0xFFE0)", COLOR_YELLOW},
 	{"CYAN           (0x07FF)", COLOR_CYAN},
 	{"MAGENTA        (0xF81F)", COLOR_MAGENTA},
@@ -328,13 +218,12 @@ static const SolidPattern solid_patterns[] = {
 #define NUM_SOLID_PATTERNS ((int)(sizeof(solid_patterns) / sizeof(solid_patterns[0])))
 
 static void render_solid_step(int page, int idx) {
-	volatile uint16_t *vram = bsp_vram_page(page);
 	uint16_t bg = solid_patterns[idx].color;
-	fill_screen(vram, bg);
+	gfx_clear(page, bg);
 	uint16_t fg = (bg == COLOR_WHITE || bg == COLOR_YELLOW || bg == COLOR_CYAN)
 	                  ? COLOR_BLACK
 	                  : COLOR_WHITE;
-	draw_text(vram, 8, 8, solid_patterns[idx].name, fg);
+	gfx_draw_str_5x7(page, 8, 8, solid_patterns[idx].name, fg, 1);
 }
 
 static void print_menu(void) {

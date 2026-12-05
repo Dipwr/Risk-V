@@ -14,6 +14,9 @@
  */
 
 #include "bsp.h"
+#include "fmt.h"
+#include "gfx.h"
+#include "imath.h"
 #include <stdint.h>
 
 /* --- GRID CONFIGURATION --- */
@@ -29,18 +32,14 @@
 #define OVER_RELAXATION 118    /* 1.84375 in Q10.6 */
 
 /* --- RGB565 COLORS --- */
-#define MAKE_RGB(r, g, b)                                                      \
-  ((uint16_t)((((uint32_t)(r) & 0x1FU) << 11) |                                \
-              (((uint32_t)(g) & 0x3FU) << 5) | ((uint32_t)(b) & 0x1FU)))
-
-#define COLOR_WHITE      ((uint16_t)0xFFFF)
-#define COLOR_BLACK      ((uint16_t)0x0000)
-#define COLOR_OBS_FILL   MAKE_RGB(3, 10, 14)
-#define COLOR_OBS_EDGE   MAKE_RGB(9, 26, 24)
-#define COLOR_HUD_BG     MAKE_RGB(2, 4, 3)
-#define COLOR_HUD_BORDER MAKE_RGB(0, 50, 28)
-#define COLOR_YELLOW     MAKE_RGB(31, 63, 0)
-#define COLOR_CYAN       MAKE_RGB(0, 63, 31)
+#define COLOR_WHITE      GFX_WHITE
+#define COLOR_BLACK      GFX_BLACK
+#define COLOR_OBS_FILL   RGB565(3, 10, 14)
+#define COLOR_OBS_EDGE   RGB565(9, 26, 24)
+#define COLOR_HUD_BG     RGB565(2, 4, 3)
+#define COLOR_HUD_BORDER RGB565(0, 50, 28)
+#define COLOR_YELLOW     GFX_YELLOW
+#define COLOR_CYAN       GFX_CYAN
 
 #define NUM_VIEWS  5
 #define NUM_SHAPES 4
@@ -119,7 +118,7 @@ static void build_lut(uint16_t *lut, const ColorStop *stops, int count) {
     int r8 = stops[seg].r + ((stops[seg + 1].r - stops[seg].r) * off) / range;
     int g8 = stops[seg].g + ((stops[seg + 1].g - stops[seg].g) * off) / range;
     int b8 = stops[seg].b + ((stops[seg + 1].b - stops[seg].b) * off) / range;
-    lut[i] = MAKE_RGB(r8 >> 3, g8 >> 2, b8 >> 3);
+    lut[i] = RGB565(r8 >> 3, g8 >> 2, b8 >> 3);
   }
 }
 
@@ -152,131 +151,9 @@ static void init_palettes(void) {
 }
 
 /* ============================================================================
- * EMBEDDED 5x7 BITMAP FONT ENGINE & HELPERS
- * ============================================================================
- */
-static const uint8_t font5x7[95][5] = {
-    {0x00, 0x00, 0x00, 0x00, 0x00}, {0x00, 0x00, 0x5F, 0x00, 0x00},
-    {0x00, 0x07, 0x00, 0x07, 0x00}, {0x14, 0x7F, 0x14, 0x7F, 0x14},
-    {0x24, 0x2A, 0x7F, 0x2A, 0x12}, {0x23, 0x13, 0x08, 0x64, 0x62},
-    {0x36, 0x49, 0x55, 0x22, 0x50}, {0x00, 0x05, 0x03, 0x00, 0x00},
-    {0x00, 0x1C, 0x22, 0x41, 0x00}, {0x00, 0x41, 0x22, 0x1C, 0x00},
-    {0x14, 0x08, 0x3E, 0x08, 0x14}, {0x08, 0x08, 0x3E, 0x08, 0x08},
-    {0x00, 0x50, 0x30, 0x00, 0x00}, {0x08, 0x08, 0x08, 0x08, 0x08},
-    {0x00, 0x60, 0x60, 0x00, 0x00}, {0x20, 0x10, 0x08, 0x04, 0x02},
-    {0x3E, 0x51, 0x49, 0x45, 0x3E}, {0x00, 0x42, 0x7F, 0x40, 0x00},
-    {0x42, 0x61, 0x51, 0x49, 0x46}, {0x21, 0x41, 0x45, 0x4B, 0x31},
-    {0x18, 0x14, 0x12, 0x7F, 0x10}, {0x27, 0x45, 0x45, 0x45, 0x39},
-    {0x3C, 0x4A, 0x49, 0x49, 0x30}, {0x01, 0x71, 0x09, 0x05, 0x03},
-    {0x36, 0x49, 0x49, 0x49, 0x36}, {0x06, 0x49, 0x49, 0x29, 0x1E},
-    {0x00, 0x36, 0x36, 0x00, 0x00}, {0x00, 0x56, 0x36, 0x00, 0x00},
-    {0x08, 0x14, 0x22, 0x41, 0x00}, {0x14, 0x14, 0x14, 0x14, 0x14},
-    {0x00, 0x41, 0x22, 0x14, 0x08}, {0x02, 0x01, 0x51, 0x09, 0x06},
-    {0x32, 0x49, 0x79, 0x41, 0x3E}, {0x7E, 0x11, 0x11, 0x11, 0x7E},
-    {0x7F, 0x49, 0x49, 0x49, 0x36}, {0x3E, 0x41, 0x41, 0x41, 0x22},
-    {0x7F, 0x41, 0x41, 0x22, 0x1C}, {0x7F, 0x49, 0x49, 0x49, 0x41},
-    {0x7F, 0x09, 0x09, 0x09, 0x01}, {0x3E, 0x41, 0x49, 0x49, 0x7A},
-    {0x7F, 0x08, 0x08, 0x08, 0x7F}, {0x00, 0x41, 0x7F, 0x41, 0x00},
-    {0x20, 0x40, 0x41, 0x3F, 0x01}, {0x7F, 0x08, 0x14, 0x22, 0x41},
-    {0x7F, 0x40, 0x40, 0x40, 0x40}, {0x7F, 0x02, 0x0C, 0x02, 0x7F},
-    {0x7F, 0x04, 0x08, 0x10, 0x7F}, {0x3E, 0x41, 0x41, 0x41, 0x3E},
-    {0x7F, 0x09, 0x09, 0x09, 0x06}, {0x3E, 0x41, 0x51, 0x21, 0x5E},
-    {0x7F, 0x09, 0x19, 0x29, 0x46}, {0x46, 0x49, 0x49, 0x49, 0x31},
-    {0x01, 0x01, 0x7F, 0x01, 0x01}, {0x3F, 0x40, 0x40, 0x40, 0x3F},
-    {0x1F, 0x20, 0x40, 0x20, 0x1F}, {0x3F, 0x40, 0x38, 0x40, 0x3F},
-    {0x63, 0x14, 0x08, 0x14, 0x63}, {0x07, 0x08, 0x70, 0x08, 0x07},
-    {0x61, 0x51, 0x49, 0x45, 0x43}, {0x00, 0x7F, 0x41, 0x41, 0x00},
-    {0x02, 0x04, 0x08, 0x10, 0x20}, {0x00, 0x41, 0x41, 0x7F, 0x00},
-    {0x04, 0x02, 0x01, 0x02, 0x04}, {0x40, 0x40, 0x40, 0x40, 0x40},
-    {0x00, 0x01, 0x02, 0x04, 0x00}, {0x20, 0x54, 0x54, 0x54, 0x78},
-    {0x7F, 0x48, 0x44, 0x44, 0x38}, {0x38, 0x44, 0x44, 0x44, 0x20},
-    {0x38, 0x44, 0x44, 0x48, 0x7F}, {0x38, 0x54, 0x54, 0x54, 0x18},
-    {0x08, 0x7E, 0x09, 0x01, 0x02}, {0x0C, 0x52, 0x52, 0x52, 0x3E},
-    {0x7F, 0x08, 0x04, 0x04, 0x78}, {0x00, 0x44, 0x7D, 0x40, 0x00},
-    {0x20, 0x40, 0x44, 0x3D, 0x00}, {0x7F, 0x10, 0x28, 0x44, 0x00},
-    {0x00, 0x41, 0x7F, 0x40, 0x00}, {0x7C, 0x04, 0x18, 0x04, 0x78},
-    {0x7C, 0x08, 0x04, 0x04, 0x78}, {0x38, 0x44, 0x44, 0x44, 0x38},
-    {0x7C, 0x14, 0x14, 0x14, 0x08}, {0x08, 0x14, 0x14, 0x18, 0x7C},
-    {0x7C, 0x08, 0x04, 0x04, 0x08}, {0x48, 0x54, 0x54, 0x54, 0x20},
-    {0x04, 0x3F, 0x44, 0x40, 0x20}, {0x3C, 0x40, 0x40, 0x20, 0x7C},
-    {0x1C, 0x20, 0x40, 0x20, 0x1C}, {0x3C, 0x40, 0x30, 0x40, 0x3C},
-    {0x44, 0x28, 0x10, 0x28, 0x44}, {0x0C, 0x50, 0x50, 0x50, 0x3C},
-    {0x44, 0x64, 0x54, 0x4C, 0x44}, {0x00, 0x08, 0x36, 0x41, 0x00},
-    {0x00, 0x00, 0x7F, 0x00, 0x00}, {0x00, 0x41, 0x36, 0x08, 0x00},
-    {0x08, 0x08, 0x2A, 0x1C, 0x08},
-};
-
-static inline void put_pixel(int page, int x, int y, uint16_t color) {
-  if ((uint32_t)x < SCREEN_WIDTH && (uint32_t)y < SCREEN_HEIGHT)
-    bsp_vram_page(page)[(y * SCREEN_WIDTH) + x] = color;
-}
-
-static void fill_rect(int page, int x, int y, int w, int h, uint16_t color) {
-  volatile uint16_t *vram = bsp_vram_page(page);
-  for (int j = 0; j < h; j++) {
-    int py = y + j;
-    if (py < 0 || py >= SCREEN_HEIGHT)
-      continue;
-    for (int i = 0; i < w; i++) {
-      int px = x + i;
-      if (px >= 0 && px < SCREEN_WIDTH)
-        vram[(py * SCREEN_WIDTH) + px] = color;
-    }
-  }
-}
-
-static void draw_char(int page, char c, int x, int y, uint16_t color) {
-  if (c < 32 || c > 126)
-    return;
-  const uint8_t *glyph = font5x7[c - 32];
-  for (int col = 0; col < 5; col++) {
-    uint8_t line = glyph[col];
-    for (int row = 0; row < 7; row++) {
-      if (line & (1 << row))
-        put_pixel(page, x + col, y + row, color);
-    }
-  }
-}
-
-static void draw_text(int page, const char *str, int x, int y, uint16_t color) {
-  int cur_x = x;
-  while (*str) {
-    draw_char(page, *str++, cur_x, y, color);
-    cur_x += 6;
-  }
-}
-
-static char *append_str(char *dst, const char *src) {
-  while (*src)
-    *dst++ = *src++;
-  *dst = '\0';
-  return dst;
-}
-
-static char *append_uint(char *dst, uint32_t val) {
-  char tmp[12];
-  int n = 0;
-  if (val == 0) {
-    *dst++ = '0';
-    *dst = '\0';
-    return dst;
-  }
-  while (val > 0) {
-    tmp[n++] = (char)('0' + (val % 10U));
-    val /= 10U;
-  }
-  while (n > 0)
-    *dst++ = tmp[--n];
-  *dst = '\0';
-  return dst;
-}
-
-/* ============================================================================
  * DYNAMIC GEOMETRY & PRECOMPUTED SOLVER MASKS (4 SHAPES)
  * ============================================================================
  */
-static inline int iabs(int v) { return (v < 0) ? -v : v; }
-
 static void update_obstacle_geometry(void) {
   for (int i = 0; i < NUM_CELLS; i++) {
     is_solid[i] = 0;
@@ -623,68 +500,61 @@ static void render_fluid_frame(int page) {
 
   /* Top HUD Status Bar */
   if (g_show_hud) {
-    fill_rect(page, 0, 0, SCREEN_WIDTH, 11, COLOR_HUD_BG);
+    gfx_fill_rect(page, 0, 0, SCREEN_WIDTH, 11, COLOR_HUD_BG);
     char line[52];
     char *p = line;
-    p = append_str(p, view_names[g_view_mode]);
-    p = append_str(p, " ");
-    p = append_str(p, shape_names[g_obs_shape]);
+    p = fmt_append_str(p, view_names[g_view_mode]);
+    p = fmt_append_str(p, " ");
+    p = fmt_append_str(p, shape_names[g_obs_shape]);
     if (g_last_frame_ms > 0) {
-      p = append_str(p, " ");
-      p = append_uint(p, 1000U / g_last_frame_ms);
-      p = append_str(p, "fps");
+      p = fmt_append_str(p, " ");
+      p = fmt_append_u32(p, 1000U / g_last_frame_ms);
+      p = fmt_append_str(p, "fps");
     }
-    p = append_str(p, " IT:");
-    p = append_uint(p, (uint32_t)g_pressure_iters);
-    p = append_str(p, " SP:");
-    p = append_uint(p, (uint32_t)g_inflow_speed);
-    draw_text(page, line, 4, 2, COLOR_WHITE);
-    draw_text(page, "[H]HELP", 272, 2, COLOR_CYAN);
+    p = fmt_append_str(p, " IT:");
+    p = fmt_append_u32(p, (uint32_t)g_pressure_iters);
+    p = fmt_append_str(p, " SP:");
+    p = fmt_append_u32(p, (uint32_t)g_inflow_speed);
+    gfx_draw_str_5x7(page, 4, 2, line, COLOR_WHITE, 1);
+    gfx_draw_str_5x7(page, 272, 2, "[H]HELP", COLOR_CYAN, 1);
   }
 
   /* Help Overlay */
   if (g_show_help) {
-    fill_rect(page, 26, 20, 268, 162, COLOR_HUD_BG);
-    for (int i = 0; i < 268; i++) {
-      put_pixel(page, 26 + i, 20, COLOR_HUD_BORDER);
-      put_pixel(page, 26 + i, 181, COLOR_HUD_BORDER);
-    }
-    for (int j = 0; j < 162; j++) {
-      put_pixel(page, 26, 20 + j, COLOR_HUD_BORDER);
-      put_pixel(page, 293, 20 + j, COLOR_HUD_BORDER);
-    }
-    draw_text(page, "-- RGB565 WIND TUNNEL CFD --", 46, 28, COLOR_CYAN);
-    draw_text(page, "[V]     : VIEW MODE (5 RGB565)", 36, 44, COLOR_YELLOW);
-    draw_text(page, "[B]     : OBSTACLE SHAPE (4)", 36, 56, COLOR_YELLOW);
-    draw_text(page, "[F]     : SMOOTH / BLOCKY", 36, 68, COLOR_WHITE);
-    draw_text(page, "[W]/[S] : SMOKE Y-POSITION", 36, 80, COLOR_WHITE);
-    draw_text(page, "[T]/[G] : SMOKE THICKNESS (+/-)", 36, 92, COLOR_WHITE);
-    draw_text(page, "[O]/[L] : OBSTACLE SIZE (+/-)", 36, 104, COLOR_WHITE);
-    draw_text(page, "[I]/[K] : PRESSURE ITERS (+/-2)", 36, 116, COLOR_WHITE);
-    draw_text(page, "[+]/[-] : WIND SPEED (+/-)", 36, 128, COLOR_WHITE);
-    draw_text(page, "[SPACE] : PAUSE   [X] : HUD", 36, 140, COLOR_WHITE);
-    draw_text(page, "[R]     : RESET   [Q] : QUIT", 36, 152, COLOR_WHITE);
-    draw_text(page, "PRESS [H] TO CLOSE", 96, 166, COLOR_CYAN);
+    gfx_fill_rect(page, 26, 20, 268, 162, COLOR_HUD_BG);
+    gfx_draw_rect(page, 26, 20, 268, 162, COLOR_HUD_BORDER);
+    gfx_draw_str_5x7(page, 46, 28, "-- RGB565 WIND TUNNEL CFD --", COLOR_CYAN, 1);
+    gfx_draw_str_5x7(page, 36, 44, "[V]     : VIEW MODE (5 RGB565)", COLOR_YELLOW, 1);
+    gfx_draw_str_5x7(page, 36, 56, "[B]     : OBSTACLE SHAPE (4)", COLOR_YELLOW, 1);
+    gfx_draw_str_5x7(page, 36, 68, "[F]     : SMOOTH / BLOCKY", COLOR_WHITE, 1);
+    gfx_draw_str_5x7(page, 36, 80, "[W]/[S] : SMOKE Y-POSITION", COLOR_WHITE, 1);
+    gfx_draw_str_5x7(page, 36, 92, "[T]/[G] : SMOKE THICKNESS (+/-)", COLOR_WHITE, 1);
+    gfx_draw_str_5x7(page, 36, 104, "[O]/[L] : OBSTACLE SIZE (+/-)", COLOR_WHITE, 1);
+    gfx_draw_str_5x7(page, 36, 116, "[I]/[K] : PRESSURE ITERS (+/-2)", COLOR_WHITE, 1);
+    gfx_draw_str_5x7(page, 36, 128, "[+]/[-] : WIND SPEED (+/-)", COLOR_WHITE, 1);
+    gfx_draw_str_5x7(page, 36, 140, "[SPACE] : PAUSE   [X] : HUD", COLOR_WHITE, 1);
+    gfx_draw_str_5x7(page, 36, 152, "[R]     : RESET   [Q] : QUIT", COLOR_WHITE, 1);
+    gfx_draw_str_5x7(page, 96, 166, "PRESS [H] TO CLOSE", COLOR_CYAN, 1);
   }
 }
 
 static void print_telemetry(void) {
   char buf[128];
   char *p = buf;
-  p = append_str(p, "[CFD] view=");
-  p = append_str(p, view_names[g_view_mode]);
-  p = append_str(p, " obs=");
-  p = append_str(p, shape_names[g_obs_shape]);
-  p = append_str(p, g_smooth_render ? " smooth=1" : " smooth=0");
-  p = append_str(p, " iter=");
-  p = append_uint(p, (uint32_t)g_pressure_iters);
-  p = append_str(p, " spd=");
-  p = append_uint(p, (uint32_t)g_inflow_speed);
-  p = append_str(p, " frame=");
-  p = append_uint(p, g_last_frame_ms);
-  p = append_str(p, "ms fps=");
-  p = append_uint(p, g_last_frame_ms > 0 ? (1000U / g_last_frame_ms) : 0U);
-  p = append_str(p, "\n");
+  p = fmt_append_str(p, "[CFD] view=");
+  p = fmt_append_str(p, view_names[g_view_mode]);
+  p = fmt_append_str(p, " obs=");
+  p = fmt_append_str(p, shape_names[g_obs_shape]);
+  p = fmt_append_str(p, g_smooth_render ? " smooth=1" : " smooth=0");
+  p = fmt_append_str(p, " iter=");
+  p = fmt_append_u32(p, (uint32_t)g_pressure_iters);
+  p = fmt_append_str(p, " spd=");
+  p = fmt_append_u32(p, (uint32_t)g_inflow_speed);
+  p = fmt_append_str(p, " frame=");
+  p = fmt_append_u32(p, g_last_frame_ms);
+  p = fmt_append_str(p, "ms fps=");
+  p = fmt_append_u32(p, g_last_frame_ms > 0 ? (1000U / g_last_frame_ms) : 0U);
+  p = fmt_append_str(p, "\n");
   bsp_puts(buf);
 }
 

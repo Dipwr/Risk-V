@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "bsp.h"
+#include "gfx.h"
 #include "syscall_abi.h"
 
 /* Console geometry: 53 cols x 25 rows with 6x8 font on 320x200 RGB565 */
@@ -12,16 +13,16 @@
 #define CON_TOP_ROW 1 /* Row 0 is the status bar */
 
 /* RGB565 Palette */
-#define COL_BLACK   0x0000U
-#define COL_WHITE   0xFFFFU
+#define COL_BLACK   GFX_BLACK
+#define COL_WHITE   GFX_WHITE
 #define COL_GRAY    0xBDF7U
 #define COL_DGRAY   0x4208U
-#define COL_RED     0xF800U
-#define COL_GREEN   0x07E0U
-#define COL_BLUE    0x001FU
-#define COL_CYAN    0x07FFU
-#define COL_YELLOW  0xFFE0U
-#define COL_MAGENTA 0xF81FU
+#define COL_RED     GFX_RED
+#define COL_GREEN   GFX_GREEN
+#define COL_BLUE    GFX_BLUE
+#define COL_CYAN    GFX_CYAN
+#define COL_YELLOW  GFX_YELLOW
+#define COL_MAGENTA GFX_MAGENTA
 #define COL_ORANGE  0xFD20U
 #define COL_BAR_BG  0x10A4U /* Deep navy */
 #define COL_BAR_FG  0xFFFFU

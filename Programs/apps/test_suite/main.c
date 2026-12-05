@@ -21,6 +21,8 @@
  */
 
 #include "bsp.h"
+#include "fmt.h"
+#include "gfx.h"
 #include <stdint.h>
 
 /* Set to 1 once Milestone 202 multi-cycle divider is implemented in RTL */
@@ -56,53 +58,6 @@ static void print_char(char c) { bsp_putc(c); }
 
 static void print_string(const char *str) { bsp_puts(str); }
 
-static void print_dec(uint32_t val) {
-  char buf[12];
-  int i = 0;
-  if (val == 0) {
-    print_char('0');
-    return;
-  }
-  while (val > 0) {
-    buf[i++] = (val % 10) + '0';
-    val /= 10;
-  }
-  while (i > 0) {
-    print_char(buf[--i]);
-  }
-}
-
-static void print_hex32(uint32_t val) {
-  const char hex_digits[] = "0123456789ABCDEF";
-  print_string("0x");
-  for (int i = 7; i >= 0; i--) {
-    print_char(hex_digits[(val >> (i * 4)) & 0xF]);
-  }
-}
-
-static inline void put_pixel(int page, int x, int y, uint16_t color) {
-  if (x >= 0 && x < SCREEN_WIDTH && y >= 0 && y < SCREEN_HEIGHT) {
-    bsp_vram_page(page)[(y * SCREEN_WIDTH) + x] = color;
-  }
-}
-
-static void fill_rect(int page, int x, int y, int w, int h, uint16_t color) {
-  for (int j = 0; j < h; j++) {
-    for (int i = 0; i < w; i++) {
-      put_pixel(page, x + i, y + j, color);
-    }
-  }
-}
-
-static void clear_page(int page, uint16_t color) {
-  volatile uint16_t *vram = bsp_vram_page(page);
-  for (int i = 0; i < PAGE_PIXELS; i++) {
-    vram[i] = color;
-  }
-}
-
-static inline int is_key_available(void) { return bsp_key_avail(); }
-
 static inline char read_key(void) { return bsp_getc(); }
 
 /* Draws a 12-column test status matrix */
@@ -113,7 +68,7 @@ static void record_test_visual(int test_id, int passed) {
   int y = 35 + row * 12;
   uint16_t color = passed ? COLOR_GREEN : COLOR_RED;
 
-  fill_rect(0, x, y, 22, 10, color);
+  gfx_fill_rect(0, x, y, 22, 10, color);
 }
 
 /* Master Assertion */
@@ -125,7 +80,7 @@ static void assert_test(const char *name, uint32_t actual, uint32_t expected) {
     print_char('0');
   if (g_test_index + 1 < 100)
     print_char('0');
-  print_dec(g_test_index + 1);
+  fmt_put_u32(g_test_index + 1);
   print_string("] ");
   print_string(name);
   print_string(" ... ");
@@ -135,9 +90,9 @@ static void assert_test(const char *name, uint32_t actual, uint32_t expected) {
     g_pass_count++;
   } else {
     print_string("FAIL! Expected: ");
-    print_hex32(expected);
+    fmt_put_hex32(expected);
     print_string(" Got: ");
-    print_hex32(actual);
+    fmt_put_hex32(actual);
     print_string("\n");
     g_fail_count++;
   }
@@ -994,13 +949,13 @@ void return_to_bootloader(void) {
  */
 int main(void) {
   // 1. Clear Framebuffer and Display Page 0
-  clear_page(0, COLOR_BLACK);
-  clear_page(1, COLOR_BLACK);
+  gfx_clear(0, COLOR_BLACK);
+  gfx_clear(1, COLOR_BLACK);
   bsp_set_page(0);
 
   // Draw Dashboard Frame
-  fill_rect(0, 0, 0, 320, 24, COLOR_BLUE);
-  fill_rect(0, 12, 30, 296, 126, COLOR_DARK_GRAY);
+  gfx_fill_rect(0, 0, 0, 320, 24, COLOR_BLUE);
+  gfx_fill_rect(0, 12, 30, 296, 126, COLOR_DARK_GRAY);
 
   print_string("====================================================\n");
   print_string("   RISC-V ARCHITECTURAL VERIFICATION SUITE \n");
@@ -1024,23 +979,23 @@ int main(void) {
   print_string("\n====================================================\n");
   print_string("ARCHITECTURAL TEST SUMMARY:\n");
   print_string("  TOTAL RUN:  ");
-  print_dec(g_test_index);
+  fmt_put_u32(g_test_index);
   print_string(" / ");
-  print_dec(TOTAL_TEST_COUNT);
+  fmt_put_u32(TOTAL_TEST_COUNT);
   print_string("\n");
   print_string("  PASSED:     ");
-  print_dec(g_pass_count);
+  fmt_put_u32(g_pass_count);
   print_string("\n");
   print_string("  FAILED:     ");
-  print_dec(g_fail_count);
+  fmt_put_u32(g_fail_count);
   print_string("\n");
 
   if (g_fail_count == 0 && g_test_index == TOTAL_TEST_COUNT) {
     print_string(">>> 100% ARCHITECTURAL COMPLIANCE VERIFIED! <<<\n");
-    fill_rect(0, 12, 162, 296, 32, COLOR_GREEN);
+    gfx_fill_rect(0, 12, 162, 296, 32, COLOR_GREEN);
   } else {
     print_string(">>> COMPLIANCE FAILURES DETECTED! CHECK LOG ABOVE. <<<\n");
-    fill_rect(0, 12, 162, 296, 32, COLOR_RED);
+    gfx_fill_rect(0, 12, 162, 296, 32, COLOR_RED);
   }
   print_string("====================================================\n");
 

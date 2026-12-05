@@ -33,6 +33,8 @@ COMMON_FLAGS=(
 	-march="${TARGET_MARCH}"
 	-mabi=ilp32
 	-Os
+	-ffunction-sections
+	-fdata-sections
 	-Wall
 	-Wextra
 	-ffreestanding
@@ -61,7 +63,7 @@ for src in "$SCRIPT_DIR/user/apps/"*.c; do
 	echo "[USER] $app"
 	"${PREFIX}gcc" -c "${USER_CFLAGS[@]}" "$src" -o "$USER_OUT/${app}.o"
 	"${PREFIX}gcc" "${COMMON_FLAGS[@]}" -T "$SCRIPT_DIR/user/user.ld" \
-		-Wl,-m,elf32lriscv -Wl,--no-warn-rwx-segments \
+		-Wl,-m,elf32lriscv -Wl,--gc-sections -Wl,--no-warn-rwx-segments \
 		"$USER_OUT/crt0.o" "$USER_OUT/${app}.o" -lgcc -o "$USER_OUT/${app}.elf"
 	"${PREFIX}objcopy" -O binary "$USER_OUT/${app}.elf" "$STAGING_DIR/bin/${app}"
 	"${PREFIX}size" "$USER_OUT/${app}.elf"
@@ -79,6 +81,7 @@ KERNEL_CFLAGS=(
 	"-D${TARGET_MACRO}"
 	"-I$SCRIPT_DIR/kernel"
 	"-I$BSP_DIR/../include"
+	"-I$PROGRAMS_DIR/lib/include"
 )
 
 KERNEL_OBJS=()
@@ -99,6 +102,8 @@ KERNEL_SRCS=(
 	"$SCRIPT_DIR/kernel/editor.c"
 	"$OUT_DIR/initrd_data.c"
 	"$BSP_DIR/hal.c"
+	"$PROGRAMS_DIR/lib/gfx.c"
+	"$PROGRAMS_DIR/lib/font5x7.c"
 )
 
 for src in "${KERNEL_SRCS[@]}"; do
@@ -110,7 +115,7 @@ done
 
 echo "[LD] $OUT_DIR/program.elf"
 "${PREFIX}gcc" "${COMMON_FLAGS[@]}" -T "$SCRIPT_DIR/kernel/linker.ld" \
-	-Wl,-m,elf32lriscv -Wl,--no-warn-rwx-segments \
+	-Wl,-m,elf32lriscv -Wl,--gc-sections -Wl,--no-warn-rwx-segments \
 	"${KERNEL_OBJS[@]}" -lgcc -o "$OUT_DIR/program.elf"
 
 "${PREFIX}objcopy" -O binary "$OUT_DIR/program.elf" "$OUT_DIR/program.bin"

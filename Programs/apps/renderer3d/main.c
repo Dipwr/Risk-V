@@ -12,19 +12,18 @@
  */
 
 #include "bsp.h"
+#include "fmt.h"
+#include "gfx.h"
+#include "imath.h"
 #include "teapot_mesh.h"
 #include <stdint.h>
 
-#define MAKE_RGB565(r, g, b)                                                   \
-  ((uint16_t)((((uint32_t)(r) & 0x1FU) << 11) |                                \
-              (((uint32_t)(g) & 0x3FU) << 5) | ((uint32_t)(b) & 0x1FU)))
-
-#define COLOR_BLACK  MAKE_RGB565(0, 0, 0)
-#define COLOR_WHITE  MAKE_RGB565(31, 63, 31)
-#define COLOR_CYAN   MAKE_RGB565(0, 63, 31)
-#define COLOR_YELLOW MAKE_RGB565(31, 63, 0)
-#define COLOR_GRAY   MAKE_RGB565(5, 10, 5)
-#define COLOR_HUD_BG MAKE_RGB565(2, 4, 3)
+#define COLOR_BLACK  GFX_BLACK
+#define COLOR_WHITE  GFX_WHITE
+#define COLOR_CYAN   GFX_CYAN
+#define COLOR_YELLOW GFX_YELLOW
+#define COLOR_GRAY   RGB565(5, 10, 5)
+#define COLOR_HUD_BG RGB565(2, 4, 3)
 
 #define TEX_SIZE     64
 #define NUM_TEXTURES 4
@@ -54,46 +53,6 @@ static int16_t proj_x[MESH_NUM_VERTS];
 static int16_t proj_y[MESH_NUM_VERTS];
 static uint16_t proj_z[MESH_NUM_VERTS];
 static int16_t vert_lit[MESH_NUM_VERTS];
-
-// ----------------------------------------------------------------------------
-// TRIGONOMETRY (Q8.8) & INTEGER HELPERS
-// ----------------------------------------------------------------------------
-static int16_t isin(uint8_t angle) {
-  static const int16_t sin_quad[65] = {
-      0,   6,   12,  18,  25,  31,  37,  43,  49,  56,  62,  68,  74,
-      80,  86,  92,  97,  103, 109, 115, 120, 126, 131, 136, 142, 147,
-      152, 157, 162, 167, 171, 176, 180, 185, 189, 193, 197, 201, 205,
-      208, 212, 215, 219, 222, 225, 228, 231, 233, 236, 238, 240, 242,
-      244, 246, 247, 249, 250, 251, 252, 253, 254, 255, 255, 256, 256};
-  if (angle <= 64)
-    return sin_quad[angle];
-  if (angle <= 128)
-    return sin_quad[128 - angle];
-  if (angle <= 192)
-    return -sin_quad[angle - 128];
-  return -sin_quad[256 - angle];
-}
-
-static inline int16_t icos(uint8_t angle) { return isin((uint8_t)(angle + 64U)); }
-
-static uint32_t isqrt_u32(uint32_t n) {
-  uint32_t res = 0;
-  uint32_t bit = 1U << 30;
-  while (bit > n)
-    bit >>= 2;
-  while (bit != 0) {
-    if (n >= res + bit) {
-      n -= res + bit;
-      res = (res >> 1) + bit;
-    } else {
-      res >>= 1;
-    }
-    bit >>= 2;
-  }
-  return res;
-}
-
-static inline int iabs(int v) { return (v < 0) ? -v : v; }
 
 // ----------------------------------------------------------------------------
 // 4 PROCEDURAL 64x64 RGB565 TEXTURES
@@ -164,182 +123,9 @@ static void generate_texture(int tex_id) {
       if (r > 31) r = 31;
       if (g > 63) g = 63;
       if (b > 31) b = 31;
-      active_tex[y * TEX_SIZE + x] = MAKE_RGB565(r, g, b);
+      active_tex[y * TEX_SIZE + x] = RGB565(r, g, b);
     }
   }
-}
-
-// ----------------------------------------------------------------------------
-// EMBEDDED 8x8 FONT & OVERLAYS
-// ----------------------------------------------------------------------------
-static const uint8_t font8x8_basic[95][8] = {
-    {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
-    {0x18, 0x3C, 0x3C, 0x18, 0x18, 0x00, 0x18, 0x00},
-    {0x36, 0x36, 0x24, 0x00, 0x00, 0x00, 0x00, 0x00},
-    {0x6C, 0x6C, 0xFE, 0x6C, 0xFE, 0x6C, 0x6C, 0x00},
-    {0x18, 0x3E, 0x60, 0x3C, 0x06, 0x7C, 0x18, 0x00},
-    {0x00, 0x63, 0x66, 0x0C, 0x18, 0x33, 0x63, 0x00},
-    {0x38, 0x6C, 0x38, 0x76, 0xDC, 0xCC, 0x76, 0x00},
-    {0x30, 0x30, 0x10, 0x20, 0x00, 0x00, 0x00, 0x00},
-    {0x0C, 0x18, 0x30, 0x30, 0x30, 0x18, 0x0C, 0x00},
-    {0x30, 0x18, 0x0C, 0x0C, 0x0C, 0x18, 0x30, 0x00},
-    {0x00, 0x66, 0x3C, 0xFF, 0x3C, 0x66, 0x00, 0x00},
-    {0x00, 0x18, 0x18, 0x7E, 0x18, 0x18, 0x00, 0x00},
-    {0x00, 0x00, 0x00, 0x00, 0x00, 0x18, 0x18, 0x30},
-    {0x00, 0x00, 0x00, 0x7E, 0x00, 0x00, 0x00, 0x00},
-    {0x00, 0x00, 0x00, 0x00, 0x00, 0x18, 0x18, 0x00},
-    {0x00, 0x06, 0x0C, 0x18, 0x30, 0x60, 0x40, 0x00},
-    {0x3C, 0x66, 0x6E, 0x76, 0x66, 0x66, 0x3C, 0x00},
-    {0x18, 0x38, 0x18, 0x18, 0x18, 0x18, 0x7E, 0x00},
-    {0x3C, 0x66, 0x06, 0x0C, 0x18, 0x30, 0x7E, 0x00},
-    {0x3C, 0x66, 0x06, 0x1C, 0x06, 0x66, 0x3C, 0x00},
-    {0x0C, 0x1C, 0x3C, 0x6C, 0xFE, 0x0C, 0x0C, 0x00},
-    {0x7E, 0x60, 0x7C, 0x06, 0x06, 0x66, 0x3C, 0x00},
-    {0x3C, 0x66, 0x60, 0x7C, 0x66, 0x66, 0x3C, 0x00},
-    {0x7E, 0x66, 0x0C, 0x18, 0x18, 0x18, 0x18, 0x00},
-    {0x3C, 0x66, 0x66, 0x3C, 0x66, 0x66, 0x3C, 0x00},
-    {0x3C, 0x66, 0x66, 0x3E, 0x06, 0x66, 0x3C, 0x00},
-    {0x00, 0x18, 0x18, 0x00, 0x18, 0x18, 0x00, 0x00},
-    {0x00, 0x18, 0x18, 0x00, 0x18, 0x18, 0x30, 0x00},
-    {0x06, 0x0C, 0x18, 0x30, 0x18, 0x0C, 0x06, 0x00},
-    {0x00, 0x00, 0x7E, 0x00, 0x7E, 0x00, 0x00, 0x00},
-    {0x60, 0x30, 0x18, 0x0C, 0x18, 0x30, 0x60, 0x00},
-    {0x3C, 0x66, 0x0C, 0x18, 0x18, 0x00, 0x18, 0x00},
-    {0x3C, 0x66, 0x6E, 0x6E, 0x60, 0x3E, 0x00, 0x00},
-    {0x18, 0x3C, 0x66, 0x66, 0x7E, 0x66, 0x66, 0x00},
-    {0xFC, 0x66, 0x66, 0x7C, 0x66, 0x66, 0xFC, 0x00},
-    {0x3C, 0x66, 0x60, 0x60, 0x60, 0x66, 0x3C, 0x00},
-    {0xF8, 0x6C, 0x66, 0x66, 0x66, 0x6C, 0xF8, 0x00},
-    {0xFE, 0x60, 0x60, 0x7C, 0x60, 0x60, 0xFE, 0x00},
-    {0xFE, 0x60, 0x60, 0x7C, 0x60, 0x60, 0x60, 0x00},
-    {0x3C, 0x66, 0x60, 0x6E, 0x66, 0x66, 0x3E, 0x00},
-    {0x66, 0x66, 0x66, 0x7E, 0x66, 0x66, 0x66, 0x00},
-    {0x3C, 0x18, 0x18, 0x18, 0x18, 0x18, 0x3C, 0x00},
-    {0x1E, 0x06, 0x06, 0x06, 0x06, 0x66, 0x3C, 0x00},
-    {0x66, 0x6C, 0x78, 0x70, 0x78, 0x6C, 0x66, 0x00},
-    {0x60, 0x60, 0x60, 0x60, 0x60, 0x60, 0xFE, 0x00},
-    {0x63, 0x77, 0x7F, 0x6B, 0x63, 0x63, 0x63, 0x00},
-    {0x66, 0x76, 0x7E, 0x6E, 0x66, 0x66, 0x66, 0x00},
-    {0x3C, 0x66, 0x66, 0x66, 0x66, 0x66, 0x3C, 0x00},
-    {0xFC, 0x66, 0x66, 0x7C, 0x60, 0x60, 0x60, 0x00},
-    {0x3C, 0x66, 0x66, 0x66, 0x66, 0x3C, 0x0E, 0x00},
-    {0xFC, 0x66, 0x66, 0x7C, 0x6C, 0x66, 0x66, 0x00},
-    {0x3C, 0x66, 0x60, 0x3C, 0x06, 0x66, 0x3C, 0x00},
-    {0x7E, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x00},
-    {0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x3C, 0x00},
-    {0x66, 0x66, 0x66, 0x66, 0x66, 0x3C, 0x18, 0x00},
-    {0x63, 0x63, 0x63, 0x6B, 0x7F, 0x77, 0x36, 0x00},
-    {0x66, 0x66, 0x3C, 0x18, 0x3C, 0x66, 0x66, 0x00},
-    {0x66, 0x66, 0x66, 0x3C, 0x18, 0x18, 0x18, 0x00},
-    {0xFE, 0x06, 0x0C, 0x18, 0x30, 0x60, 0xFE, 0x00},
-    {0x3C, 0x30, 0x30, 0x30, 0x30, 0x30, 0x3C, 0x00},
-    {0x00, 0x60, 0x30, 0x18, 0x0C, 0x06, 0x02, 0x00},
-    {0x3C, 0x0C, 0x0C, 0x0C, 0x0C, 0x0C, 0x3C, 0x00},
-    {0x10, 0x38, 0x6C, 0xC6, 0x00, 0x00, 0x00, 0x00},
-    {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF},
-    {0x30, 0x18, 0x0C, 0x00, 0x00, 0x00, 0x00, 0x00},
-    {0x00, 0x00, 0x3C, 0x06, 0x3E, 0x66, 0x3E, 0x00},
-    {0x60, 0x60, 0x7C, 0x66, 0x66, 0x66, 0x7C, 0x00},
-    {0x00, 0x00, 0x3C, 0x66, 0x60, 0x66, 0x3C, 0x00},
-    {0x06, 0x06, 0x3E, 0x66, 0x66, 0x66, 0x3E, 0x00},
-    {0x00, 0x00, 0x3C, 0x66, 0x7E, 0x60, 0x3C, 0x00},
-    {0x1C, 0x30, 0x7C, 0x30, 0x30, 0x30, 0x30, 0x00},
-    {0x00, 0x00, 0x3E, 0x66, 0x66, 0x3E, 0x06, 0x3C},
-    {0x60, 0x60, 0x7C, 0x66, 0x66, 0x66, 0x66, 0x00},
-    {0x18, 0x00, 0x18, 0x18, 0x18, 0x18, 0x3C, 0x00},
-    {0x0C, 0x00, 0x1C, 0x0C, 0x0C, 0x0C, 0x0C, 0x38},
-    {0x60, 0x60, 0x66, 0x6C, 0x78, 0x6C, 0x66, 0x00},
-    {0x38, 0x18, 0x18, 0x18, 0x18, 0x18, 0x3C, 0x00},
-    {0x00, 0x00, 0x6C, 0xFE, 0xD6, 0xC6, 0xC6, 0x00},
-    {0x00, 0x00, 0x7C, 0x66, 0x66, 0x66, 0x66, 0x00},
-    {0x00, 0x00, 0x3C, 0x66, 0x66, 0x66, 0x3C, 0x00},
-    {0x00, 0x00, 0x7C, 0x66, 0x66, 0x7C, 0x60, 0x60},
-    {0x00, 0x00, 0x3E, 0x66, 0x66, 0x3E, 0x06, 0x06},
-    {0x00, 0x00, 0x7C, 0x66, 0x60, 0x60, 0x60, 0x00},
-    {0x00, 0x00, 0x3E, 0x60, 0x3C, 0x06, 0x7C, 0x00},
-    {0x18, 0x18, 0x7E, 0x18, 0x18, 0x18, 0x0E, 0x00},
-    {0x00, 0x00, 0x66, 0x66, 0x66, 0x66, 0x3E, 0x00},
-    {0x00, 0x00, 0x66, 0x66, 0x66, 0x3C, 0x18, 0x00},
-    {0x00, 0x00, 0xC6, 0xC6, 0xD6, 0xFE, 0x6C, 0x00},
-    {0x00, 0x00, 0x66, 0x3C, 0x18, 0x3C, 0x66, 0x00},
-    {0x00, 0x00, 0x66, 0x66, 0x66, 0x3E, 0x06, 0x3C},
-    {0x00, 0x00, 0x7E, 0x0C, 0x18, 0x30, 0x7E, 0x00},
-    {0x0E, 0x18, 0x18, 0x70, 0x18, 0x18, 0x0E, 0x00},
-    {0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x00},
-    {0x70, 0x18, 0x18, 0x0E, 0x18, 0x18, 0x70, 0x00},
-    {0x3A, 0x5C, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
-};
-
-static void draw_filled_rect(int page, int x, int y, int w, int h,
-                             uint16_t color) {
-  volatile uint16_t *vram = bsp_vram_page(page);
-  for (int dy = 0; dy < h; dy++) {
-    int py = y + dy;
-    if (py < 0 || py >= SCREEN_HEIGHT)
-      continue;
-    int row_offset = py * SCREEN_WIDTH;
-    for (int dx = 0; dx < w; dx++) {
-      int px = x + dx;
-      if (px >= 0 && px < SCREEN_WIDTH)
-        vram[row_offset + px] = color;
-    }
-  }
-}
-
-static void draw_char(int page, int x, int y, char c, uint16_t color) {
-  if (c < 32 || c > 126)
-    return;
-  const uint8_t *glyph = font8x8_basic[c - 32];
-  volatile uint16_t *vram = bsp_vram_page(page);
-  for (int row = 0; row < 8; row++) {
-    int py = y + row;
-    if (py < 0 || py >= SCREEN_HEIGHT)
-      continue;
-    int row_offset = py * SCREEN_WIDTH;
-    uint8_t bits = glyph[row];
-    for (int col = 0; col < 8; col++) {
-      int px = x + col;
-      if (px >= 0 && px < SCREEN_WIDTH) {
-        if (bits & (1U << (7 - col)))
-          vram[row_offset + px] = color;
-      }
-    }
-  }
-}
-
-static void draw_string(int page, int x, int y, const char *str,
-                        uint16_t color) {
-  int cur_x = x;
-  while (*str) {
-    draw_char(page, cur_x, y, *str, color);
-    cur_x += 8;
-    str++;
-  }
-}
-
-static char *append_str(char *dst, const char *src) {
-  while (*src)
-    *dst++ = *src++;
-  *dst = '\0';
-  return dst;
-}
-
-static char *append_uint(char *dst, uint32_t v) {
-  char tmp[12];
-  int n = 0;
-  if (v == 0) {
-    *dst++ = '0';
-    *dst = '\0';
-    return dst;
-  }
-  while (v > 0) {
-    tmp[n++] = (char)('0' + (v % 10U));
-    v /= 10U;
-  }
-  while (n > 0)
-    *dst++ = tmp[--n];
-  *dst = '\0';
-  return dst;
 }
 
 // ----------------------------------------------------------------------------
@@ -352,7 +138,7 @@ static void clear_frame(int page) {
     uint32_t r = (uint32_t)(2 + ((SCREEN_HEIGHT - 1 - y) * 4) / SCREEN_HEIGHT);
     uint32_t g = (uint32_t)(5 + ((SCREEN_HEIGHT - 1 - y) * 10) / SCREEN_HEIGHT);
     uint32_t b = (uint32_t)(4 + ((SCREEN_HEIGHT - 1 - y) * 10) / SCREEN_HEIGHT);
-    uint16_t bg = MAKE_RGB565(r, g, b);
+    uint16_t bg = RGB565(r, g, b);
     uint32_t pair = ((uint32_t)bg << 16) | (uint32_t)bg;
     int row32 = y * (SCREEN_WIDTH / 2);
     for (int x = 0; x < SCREEN_WIDTH / 2; x++)
@@ -381,32 +167,6 @@ static inline uint16_t shade_rgb565(uint16_t base, int32_t lit) {
   if (g > 63U) g = 63U;
   if (b > 31U) b = 31U;
   return (uint16_t)((r << 11) | (g << 5) | b);
-}
-
-static void draw_line(int page, int x0, int y0, int x1, int y1,
-                      uint16_t color) {
-  int dx = iabs(x1 - x0);
-  int sx = (x0 < x1) ? 1 : -1;
-  int dy = -iabs(y1 - y0);
-  int sy = (y0 < y1) ? 1 : -1;
-  int err = dx + dy;
-  volatile uint16_t *vram = bsp_vram_page(page);
-
-  while (1) {
-    if (x0 >= 0 && x0 < SCREEN_WIDTH && y0 >= 0 && y0 < SCREEN_HEIGHT)
-      vram[y0 * SCREEN_WIDTH + x0] = color;
-    if (x0 == x1 && y0 == y1)
-      break;
-    int e2 = 2 * err;
-    if (e2 >= dy) {
-      err += dy;
-      x0 += sx;
-    }
-    if (e2 <= dx) {
-      err += dx;
-      y0 += sy;
-    }
-  }
 }
 
 // ----------------------------------------------------------------------------
@@ -457,7 +217,7 @@ static void rasterize_triangle(int page, RastVert v0, RastVert v1, RastVert v2,
                               (int64_t)((int32_t)v2.lit - (int32_t)v0.lit) * dy1) << 12) / area);
 
   volatile uint16_t *vram = bsp_vram_page(page);
-  const uint16_t gouraud_base = MAKE_RGB565(27, 40, 16);
+  const uint16_t gouraud_base = RGB565(27, 40, 16);
 
   int y_start = (v0.y < 0) ? 0 : v0.y;
   int y_end = (v2.y >= SCREEN_HEIGHT) ? (SCREEN_HEIGHT - 1) : v2.y;
@@ -652,7 +412,7 @@ static void render_scene(int page) {
     vert_lit[i] = (int16_t)(48 + ((diff * 208) >> 8) + spec);
   }
 
-  const uint16_t flat_base = MAKE_RGB565(10, 38, 28);
+  const uint16_t flat_base = RGB565(10, 38, 28);
 
   /* Rasterize 240 triangles */
   for (int i = 0; i < MESH_NUM_TRIS; i++) {
@@ -671,9 +431,9 @@ static void render_scene(int page) {
       continue;
 
     if (render_mode == RENDER_WIREFRAME) {
-      draw_line(page, x0, y0, x1, y1, COLOR_CYAN);
-      draw_line(page, x1, y1, x2, y2, COLOR_CYAN);
-      draw_line(page, x2, y2, x0, y0, COLOR_CYAN);
+      gfx_draw_line(page, x0, y0, x1, y1, COLOR_CYAN);
+      gfx_draw_line(page, x1, y1, x2, y2, COLOR_CYAN);
+      gfx_draw_line(page, x2, y2, x0, y0, COLOR_CYAN);
       continue;
     }
 
@@ -705,56 +465,56 @@ static void render_scene(int page) {
 
 static void draw_hud(int page) {
   if (show_hud) {
-    draw_filled_rect(page, 0, SCREEN_HEIGHT - 12, SCREEN_WIDTH, 12, COLOR_HUD_BG);
+    gfx_fill_rect(page, 0, SCREEN_HEIGHT - 12, SCREEN_WIDTH, 12, COLOR_HUD_BG);
     char line[48];
     char *p = line;
-    p = append_str(p, mode_names[render_mode]);
-    p = append_str(p, " ");
-    p = append_str(p, tex_names[tex_id]);
+    p = fmt_append_str(p, mode_names[render_mode]);
+    p = fmt_append_str(p, " ");
+    p = fmt_append_str(p, tex_names[tex_id]);
     if (last_frame_ms > 0) {
       uint32_t fps = 1000U / last_frame_ms;
-      p = append_str(p, " ");
-      p = append_uint(p, fps);
-      p = append_str(p, "fps(");
-      p = append_uint(p, last_frame_ms);
-      p = append_str(p, "ms)");
+      p = fmt_append_str(p, " ");
+      p = fmt_append_u32(p, fps);
+      p = fmt_append_str(p, "fps(");
+      p = fmt_append_u32(p, last_frame_ms);
+      p = fmt_append_str(p, "ms)");
     }
-    draw_string(page, 4, SCREEN_HEIGHT - 10, line, COLOR_WHITE);
-    draw_string(page, SCREEN_WIDTH - 52, SCREEN_HEIGHT - 10, "H:Help", COLOR_CYAN);
+    gfx_draw_str_8x8(page, 4, SCREEN_HEIGHT - 10, line, COLOR_WHITE);
+    gfx_draw_str_8x8(page, SCREEN_WIDTH - 52, SCREEN_HEIGHT - 10, "H:Help", COLOR_CYAN);
   }
 
   if (show_help) {
     int w = 288, h = 152;
     int x = (SCREEN_WIDTH - w) / 2;
     int y = (SCREEN_HEIGHT - h) / 2;
-    draw_filled_rect(page, x, y, w, h, COLOR_WHITE);
-    draw_filled_rect(page, x + 2, y + 2, w - 4, h - 4, COLOR_GRAY);
-    draw_string(page, x + 48, y + 8,  "3D RGB565 UTAH TEAPOT", COLOR_CYAN);
-    draw_string(page, x + 10, y + 26, "Space : Pause / Resume Spin", COLOR_WHITE);
-    draw_string(page, x + 10, y + 40, "WASD  : Rotate Pitch / Yaw", COLOR_WHITE);
-    draw_string(page, x + 10, y + 54, "I / O : Zoom In / Out", COLOR_WHITE);
-    draw_string(page, x + 10, y + 68, "M     : Render Mode (5)", COLOR_YELLOW);
-    draw_string(page, x + 10, y + 82, "T     : Texture (4 RGB565)", COLOR_YELLOW);
-    draw_string(page, x + 10, y + 96, "L     : Toggle Orbiting Light", COLOR_WHITE);
-    draw_string(page, x + 10, y + 110,"B     : Toggle Backface Cull", COLOR_WHITE);
-    draw_string(page, x + 10, y + 124,"V:VSync X:HUD R:Reset Q:Quit", COLOR_WHITE);
+    gfx_fill_rect(page, x, y, w, h, COLOR_WHITE);
+    gfx_fill_rect(page, x + 2, y + 2, w - 4, h - 4, COLOR_GRAY);
+    gfx_draw_str_8x8(page, x + 48, y + 8,  "3D RGB565 UTAH TEAPOT", COLOR_CYAN);
+    gfx_draw_str_8x8(page, x + 10, y + 26, "Space : Pause / Resume Spin", COLOR_WHITE);
+    gfx_draw_str_8x8(page, x + 10, y + 40, "WASD  : Rotate Pitch / Yaw", COLOR_WHITE);
+    gfx_draw_str_8x8(page, x + 10, y + 54, "I / O : Zoom In / Out", COLOR_WHITE);
+    gfx_draw_str_8x8(page, x + 10, y + 68, "M     : Render Mode (5)", COLOR_YELLOW);
+    gfx_draw_str_8x8(page, x + 10, y + 82, "T     : Texture (4 RGB565)", COLOR_YELLOW);
+    gfx_draw_str_8x8(page, x + 10, y + 96, "L     : Toggle Orbiting Light", COLOR_WHITE);
+    gfx_draw_str_8x8(page, x + 10, y + 110,"B     : Toggle Backface Cull", COLOR_WHITE);
+    gfx_draw_str_8x8(page, x + 10, y + 124,"V:VSync X:HUD R:Reset Q:Quit", COLOR_WHITE);
   }
 }
 
 static void print_telemetry(void) {
   char buf[128];
   char *p = buf;
-  p = append_str(p, "[3D] mode=");
-  p = append_str(p, mode_names[render_mode]);
-  p = append_str(p, " tex=");
-  p = append_str(p, tex_names[tex_id]);
-  p = append_str(p, cull_backface ? " cull=1" : " cull=0");
-  p = append_str(p, orbit_light ? " light=Orbit" : " light=Fixed");
-  p = append_str(p, " frame=");
-  p = append_uint(p, last_frame_ms);
-  p = append_str(p, "ms fps=");
-  p = append_uint(p, (last_frame_ms > 0) ? (1000U / last_frame_ms) : 0U);
-  p = append_str(p, "\n");
+  p = fmt_append_str(p, "[3D] mode=");
+  p = fmt_append_str(p, mode_names[render_mode]);
+  p = fmt_append_str(p, " tex=");
+  p = fmt_append_str(p, tex_names[tex_id]);
+  p = fmt_append_str(p, cull_backface ? " cull=1" : " cull=0");
+  p = fmt_append_str(p, orbit_light ? " light=Orbit" : " light=Fixed");
+  p = fmt_append_str(p, " frame=");
+  p = fmt_append_u32(p, last_frame_ms);
+  p = fmt_append_str(p, "ms fps=");
+  p = fmt_append_u32(p, (last_frame_ms > 0) ? (1000U / last_frame_ms) : 0U);
+  p = fmt_append_str(p, "\n");
   bsp_puts(buf);
 }
 

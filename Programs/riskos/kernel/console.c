@@ -1,5 +1,4 @@
 #include "kernel.h"
-#include "font6x8.h"
 
 struct con_cell {
   char ch;
@@ -20,19 +19,7 @@ void console_draw_cell(int row, int col, char ch, uint16_t fg, uint16_t bg, int 
 
   uint16_t f = invert ? bg : fg;
   uint16_t b = invert ? fg : bg;
-  const uint8_t *glyph = font6x8[(int)(ch - 0x20)];
-  volatile uint16_t *fb = bsp_vram_page(0);
-  int px = 1 + col * 6;
-  int py = row * 8;
-
-  for (int y = 0; y < 8; y++) {
-    uint8_t bits = glyph[y];
-    volatile uint16_t *dst = &fb[(py + y) * SCREEN_WIDTH + px];
-    for (int x = 0; x < 5; x++) {
-      dst[x] = (bits & (1U << x)) ? f : b;
-    }
-    dst[5] = b;
-  }
+  gfx_draw_cell_6x8(0, 1 + col * 6, row * 8, ch, f, b);
 }
 
 static void draw_cursor(int on) {
@@ -43,8 +30,7 @@ static void draw_cursor(int on) {
 
 void console_repaint_all(void) {
   if (g_vga_owned_by_user) return;
-  volatile uint16_t *fb = bsp_vram_page(0);
-  for (int i = 0; i < PAGE_PIXELS; i++) fb[i] = COL_BLACK;
+  gfx_clear(0, COL_BLACK);
   for (int r = 0; r < CON_ROWS; r++) {
     for (int c = 0; c < CON_COLS; c++) {
       console_draw_cell(r, c, s_cells[r][c].ch, s_cells[r][c].fg, s_cells[r][c].bg, 0);

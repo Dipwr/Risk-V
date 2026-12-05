@@ -15,8 +15,8 @@ The primary goal of **Risk-V** is to build a complete, self-contained RISC-V com
    - **Phase 4 (RV64 Core, Virtual Memory & Linux Boot)**: `XLEN=64` datapath scaling (`ADDW`/`SUBW`/`SLLW`/`LD`/`SD`), M-Mode/S-Mode CSRs and trap delegation, Sv39 3-level hardware Page Table Walker & TLB MMU, and OpenSBI + Device Tree + Linux kernel boot.
 3. **Full-Stack Bare-Metal Software**:
    - Adapted **Wozmon-style** interactive monitor and hex program loader in RISC-V assembly.
-   - Multi-target bare-metal BSP/HAL + Newlib-nano C runtime (`Programs/bsp/`, `Programs/lib/syscalls.c`).
-   - Hardware-agnostic test & demo suite (`Programs/apps/`): RV32IM architectural test suite, 3D wireframe graphics engine, fluid dynamics solver, Mandelbrot renderer, Conway's Game of Life, and physics benchmarks.
+   - Multi-target bare-metal BSP/HAL, Newlib-nano C runtime, and shared helper libraries (`Programs/bsp/`, `Programs/lib/`).
+   - Hardware-agnostic test & demo suite (`Programs/apps/`): RV32IM architectural test suite, 3D textured/lit Utah Teapot (`renderer3d`) & wireframe engine, 2D Eulerian fluid dynamics solver (`fluid_sim`), Mandelbrot/Julia explorer, Conway's Game of Life, CLINT `chronometer` & `freq_meter`, physics benchmarks, plus Phase 2 **RiskOS** and **FreeRTOS**.
 
 ---
 
@@ -147,11 +147,16 @@ The multi-cycle core (`rv32_core.sv`) decouples control (`control_fsm.sv`) from 
 ### 2. Multi-Target BSP & Bare-Metal C Toolchain
 - **Compiler**: Standard RISC-V GCC toolchain (`riscv-none-elf-gcc`, `riscv64-unknown-elf-gcc`, etc.) with `-mabi=ilp32 -O2` and per-target `-march` configured via `TARGET_MARCH` in `Programs/bsp/<target>/target.env` (`rv32im_zicsr_zicntr` for `multi_cycle`, `rv32im` for `single_cycle`).
 - **Target BSPs (`Programs/bsp/`)**:
-  - `bsp/include/bsp.h`: Unified HAL API (`bsp_vram_page`, `bsp_set_page`, `bsp_set_vsync`, `bsp_vblank`, `bsp_active_page`, `bsp_wait_vblank`, `bsp_present_page`, `bsp_putc`, `bsp_puts`, `bsp_key_avail`, `bsp_getc`, `bsp_try_getc`, `bsp_time_us`, `bsp_time_ms`, `bsp_delay_us`, `bsp_delay_ms`, `bsp_timer_set_cmp`, `bsp_timer_set_relative_us`, `bsp_timer_disable`, `bsp_irq_enable`, `bsp_irq_disable`, `bsp_irq_pending`, `bsp_irq_clear`, `bsp_soft_reset`, `bsp_exit`) abstracting memory maps, VRAM page strides (`64000` vs `65536` pixels), VSync/active-page handoff, CLINT timer & MEI helpers, and console/UART I/O.
+  - `bsp/include/bsp.h`: Unified HAL API (`bsp_vram_page`, `bsp_set_page`, `bsp_set_vsync`, `bsp_vblank`, `bsp_active_page`, `bsp_wait_vblank`, `bsp_present_page`, `bsp_putc`, `bsp_puts`, `bsp_key_avail`, `bsp_getc`, `bsp_try_getc`, `bsp_time_us`, `bsp_time_ms`, `bsp_delay_us`, `bsp_delay_ms`, `bsp_timer_set_cmp`, `bsp_timer_set_relative_us`, `bsp_timer_disable`, `bsp_irq_enable`, `bsp_irq_disable`, `bsp_irq_pending`, `bsp_irq_clear`, `bsp_read_cycle`, `bsp_read_instret`, `bsp_read_time_csr`, `bsp_soft_reset`, `bsp_exit`) abstracting memory maps, VRAM page strides (`64000` vs `65536` pixels), VSync/active-page handoff, CLINT timer & MEI helpers, 64-bit counter CSRs, and console/UART I/O.
   - `bsp/single_cycle/`: Phase 1 target (`0x0004_0000` RAM, `0x0008_2000` VRAM, `TERM_OUT`/`KEY_*` MMIO, Wozmon load `40000`).
   - `bsp/multi_cycle/`: Phase 2 target (`0x0000_2000` RAM, 248 KB, `0x1000_0000` VRAM, polling UART + VBlank `PAGE_REG`, `upload.py` load `0x00002000`).
-- **Syscalls**: Target-agnostic Newlib-nano bridge (`Programs/lib/syscalls.c`) delegating `_write`, `_read`, `_sbrk`, and `_exit` to the active BSP HAL and linker symbols (`_end`, `_heap_limit`).
-- **Automation**: `Programs/build.sh` compiles for either `multi_cycle` (default) or `single_cycle`, emits `program.{elf,bin,hex}` under `Programs/out/<target>/<app>/`, and prints `upload.py` instructions for `multi_cycle` (or copies Wozmon hex to clipboard for `single_cycle`).
+- **Shared Runtime & Helper Libraries (`Programs/lib/`)**:
+  - `syscalls.c`: Target-agnostic Newlib-nano bridge delegating `_write`, `_read`, `_sbrk`, and `_exit` to the active BSP HAL and linker symbols (`_end`, `_heap_limit`).
+  - `gfx.c` / `include/gfx.h`: Shared RGB565 graphics primitives (`RGB565`, `GFX_*` colors, `gfx_put_pixel`, 32-bit word-aligned `gfx_clear`, clipped `gfx_fill_rect`, `gfx_draw_rect`, Bresenham `gfx_draw_line`).
+  - `font5x7.c` & `font8x8.c`: Shared printable ASCII (32–126) bitmap fonts (`gfx_draw_char_5x7`, `gfx_draw_str_5x7`, `gfx_draw_char_5x7_bg`, `gfx_draw_str_5x7_bg`, `gfx_draw_cell_6x8`, `gfx_draw_char_8x8`, `gfx_draw_str_8x8`).
+  - `imath.c` / `include/imath.h`: Shared integer math helpers (`iabs`, Q8.8 `isin`/`icos`, `isqrt_u32`).
+  - `fmt.c` / `include/fmt.h`: Lightweight non-`printf` formatting & UART output (`fmt_append_str`, `fmt_append_u32`, `fmt_append_u64`, `fmt_append_u64_commas`, `fmt_append_hex32`, `fmt_put_u32`, `fmt_put_hex32`).
+- **Automation**: `Programs/build.sh` compiles for either `multi_cycle` (default) or `single_cycle` with `-ffunction-sections -fdata-sections -Wl,--gc-sections` (stripping unused library helpers/fonts per app), emits `program.{elf,bin,hex}` under `Programs/out/<target>/<app>/`, and prints `upload.py` instructions for `multi_cycle` (or copies Wozmon hex to clipboard for `single_cycle`).
 
 ### 3. Applications, RTOS & Benchmarks (`Programs/`)
 All applications under `Programs/apps/` build against both `single_cycle` and `multi_cycle` targets via `bsp.h`:
@@ -167,12 +172,13 @@ All applications under `Programs/apps/` build against both `single_cycle` and `m
 - `chronometer`: Interactive VGA & UART stopwatch exercising the 1 MHz CLINT timer (`mtime`/`mtimecmp`), 100 Hz Machine Timer Interrupts (`MTI`), lap timing, and `time`/`timeh` CSRs.
 - `freq_meter`: Precision CPU clock frequency (`Hz`/`MHz`) and instruction retirement rate (`IPS`/`MIPS`, `IPC`/`CPI`) meter using edge-aligned `time`, `cycle`, and `instret` CSRs plus on-demand 60-frame VGA VBlank cross-clock verification.
 - `profiler_workload`: PGO and simulator benchmark combining 3D rotation and procedural rendering.
-- `riscv-compliance` (`Programs/riscv-compliance/build_compliance.sh`, Phase 2 target): Bare-metal visual runner for 58 official `riscv-tests` ISA compliance tests (`rv32ui` 40, `rv32um` 8, `rv32mi` 10) with live VGA tile grid and `cycle`-CSR timing.
 
 Additional Phase 2 (`multi_cycle`) suites & OS:
-- **RiskOS (`Programs/riskos/`)**: Self-contained `ECALL` microkernel shell OS (`build_riskos.sh`) featuring a 53×25 RGB565 VGA text console mirrored to UART, hierarchical `ramfs` (96 KB block pool + boot `initrd`), full-screen `edit` text editor, `rx` live UART file transfer (`tools/send_file.py`), `Ctrl+C`/exception crash recovery, and native `RKEX` userland apps in `/bin/` (`hello`, `wc`, `grep`, `sysinfo`, `crash`, `gol`).
-- **RISC-V Official Compliance (`Programs/riscv-compliance/`)**: Visual 58-test `riscv-tests` runner (`rv32ui`, `rv32um`, `rv32mi`).
+- **RiskOS (`Programs/riskos/`)**: Self-contained `ECALL` microkernel shell OS (`build_riskos.sh`) featuring a 53×25 RGB565 VGA text console mirrored to UART, hierarchical `ramfs` (96 KB block pool + boot `initrd`), full-screen `edit` text editor, `rx` live UART file transfer (`tools/send_file.py`), `Ctrl+C`/exception crash recovery, native `RKEX` userland apps in `/bin/` (`hello`, `wc`, `grep`, `sysinfo`, `crash`, `gol`, `cc`), and an on-device single-pass direct-to-RV32IM Tiny C compiler (`/bin/cc`, with `/home/hello.c` and `/home/vga_demo.c` examples) supporting syscalls, `printf`, pointers/arrays, and direct MMIO access (VGA VRAM, UART, CLINT).
+- **RISC-V Official Compliance (`Programs/riscv-compliance/`)**: Bare-metal visual runner (`build_compliance.sh`) for 58 official `riscv-tests` ISA compliance tests (`rv32ui` 40, `rv32um` 8, `rv32mi` 10) with live VGA tile grid and `cycle`-CSR timing.
 - **Preemptive FreeRTOS (`Programs/freertos_demo/`)**: Upstream `FreeRTOS-Kernel` V11.1.0 (`portable/GCC/RISC-V`) running 3 concurrent tasks (`vAnimTask`, `vTelemetryTask`, `vConsoleTask`) with preemptive CLINT Machine Timer Interrupts (`1000 Hz` tick, `vTaskDelay()`, blocking `xQueueReceive()`), VGA animation + HUD, and UART telemetry.
+- **MojoZork (`Programs/mojozork/`)**: Bare-metal Z-Machine v3 port (`build_mojozork.sh` clones `icculus/mojozork` into gitignored `third_party/`) bundling `zork1.dat` (or a custom `--story <file.z3>`), featuring a 53×25 VGA terminal + Z-machine status bar mirrored to UART, in-RAM `save`/`restore`/`restart`, and an M-mode misaligned load/store trap handler (`trap.S`).
+- **Peanut-GB (`Programs/peanut_gb/`)**: Bare-metal Game Boy (DMG) emulator (`build_peanut_gb.sh` clones `deltabeard/Peanut-GB` and fetches `skeletoncrew_jam.gb` — or `--game 2048` / `--rom <file.gb>` — into gitignored `third_party/`), rendering 160×144 RGB565 double-buffered frames onto VGA (`21 fps` full / `43 fps` frameskip on Arty A7 @ 94 MHz) with 4 selectable palettes (`P`), frameskip (`F`), VSync toggle (`V`), reset (`R`), info (`I`), quit to bootloader (`Q`), and UART controls (`WASD`/Arrows, `Z`/`X`, `Enter`, `Tab`/`Backspace`).
 - **CPU Benchmarks (`Programs/benchmarks/`)** (measured at `-O2`, 84 MHz target clock):
   - **EEMBC CoreMark (`coremark/`)**: `0.9681 CoreMark/MHz` (`81.32 CoreMark @ 84 MHz`, Avg CPI `3.293`, verified with 50 iterations; pass `--iterations 2000` for an official ≥10 s FPGA run).
   - **Dhrystone 2.2 (`dhrystone/`)**: `0.4391 DMIPS/MHz` (`36.88 DMIPS @ 84 MHz`, Avg CPI `3.357` over 500 runs).
@@ -226,15 +232,23 @@ Risk-V/
     │   ├── single_cycle/          # Phase 1 target (linker.ld, boot.s, hal.c, target.env)
     │   └── multi_cycle/           # Phase 2 target (linker.ld, boot.s, hal.c, target.env)
     ├── lib/
-    │   └── syscalls.c             # Target-agnostic Newlib-nano syscall bridge
+    │   ├── include/               # Shared helper headers (gfx.h, imath.h, fmt.h)
+    │   ├── syscalls.c             # Target-agnostic Newlib-nano syscall bridge
+    │   ├── gfx.c                  # RGB565 graphics primitives (clear, rect, line)
+    │   ├── font5x7.c              # Shared 5x7 ASCII bitmap font renderer
+    │   ├── font8x8.c              # Shared 8x8 ASCII bitmap font renderer
+    │   ├── imath.c                # Shared integer math (isin/icos, isqrt_u32)
+    │   └── fmt.c                  # Lightweight string/number formatting helpers
     ├── apps/                      # Hardware-agnostic bare-metal tests & demos
     ├── benchmarks/                # CoreMark & Dhrystone 2.2 benchmark wrappers
     ├── bootloaders/               # uart_boot (multi_cycle), Wozmon (single_cycle) & asm demos
     ├── freertos_demo/             # Preemptive FreeRTOS V11.1.0 (CLINT MTI) VGA + UART demo
+    ├── mojozork/                  # Bare-metal Z-Machine v3 port (Zork I over UART + VGA)
+    ├── peanut_gb/                 # Bare-metal Game Boy DMG emulator (Skeleton Crew RPG / custom ROMs)
     ├── riskos/                    # Phase 2 microkernel shell OS (ramfs, VGA console, editor, /bin apps)
     ├── riscv-compliance/          # Official riscv-tests visual runner (rv32ui/rv32um/rv32mi)
     ├── assets/3d/                 # 3D models (OBJ) and C array converter
-    └── tools/                     # upload.py, bin2hex.py, paste.py, serialpaste.py
+    └── tools/                     # upload.py, bin2hex.py, paste.py, serialpaste.py, rv32i_to_intel_hex.py
 ```
 
 ---
@@ -264,8 +278,15 @@ Ensure a RISC-V GCC toolchain (e.g. `riscv-none-elf-gcc`) and Python 3 are in yo
 cd Programs
 ./build.sh multi_cycle dvd_bounce     # Build for Phase 2 Multi-Cycle FPGA SoC (default target)
 ./build.sh single_cycle dvd_bounce    # Build for Phase 1 Single-Cycle Verilator Sim
+
+# Phase 2 standalone OS, RTOS, Emulator, and Compliance builds
+bash riskos/build_riskos.sh
+bash freertos_demo/build_freertos.sh
+bash mojozork/build_mojozork.sh
+bash peanut_gb/build_peanut_gb.sh
+bash riscv-compliance/build_compliance.sh
 ```
-The script compiles the application, packages it into `out/<target>/<app>/program.hex`, and copies the payload to your clipboard ready to paste into Wozmon (`10000: <paste> \n 10000r` for `multi_cycle`, or `40000:` / `40000r` for `single_cycle`; pass `--no-clip` for headless builds).
+For `multi_cycle`, `build.sh` emits `out/multi_cycle/<app>/program.bin` (loaded at `0x00002000` via `python3 tools/upload.py out/multi_cycle/<app>/program.bin --port /dev/ttyUSB1`). For `single_cycle`, it emits `out/single_cycle/<app>/program.hex` and copies the payload to your clipboard ready to paste into Wozmon (`40000:` / `40000r`; pass `--no-clip` for headless builds).
 
 ### 3. Running the Phase 2 Verilator Simulator (`arty_a7_top`)
 Supports both **Linux** (`verilator`, `libsdl2-dev`, `make`) and **macOS** (`brew install verilator sdl2`, plus a RISC-V GCC toolchain to build `boot.mem`). You can develop, run `uart_boot`, upload programs over UART, and view VGA output identically to the Arty A7-100T without physical FPGA hardware:
@@ -279,7 +300,7 @@ make strict          # Rebuild with --x-assign/initial unique to catch uninitial
 make lint            # Strict verilator --lint-only (zero -Wno-* suppressions)
 ```
 
-For maximum simulation speed, Profile-Guided Optimization (`make pgo-gen`, run briefly with `make run`, then `make pgo-use`) works on both Linux GCC and macOS Apple Clang.
+For maximum simulation speed, run `make pgo` (which automates `make pgo-gen`, headless Fast+Pin training runs, and `make pgo-use`), or run `make pgo-gen`, `make run`, and `make pgo-use` manually on both Linux GCC and macOS Apple Clang.
 
 Key simulator features:
 - **Exact FPGA Top (`arty_a7_top`)**: Simulates `arty_a7_top.sv` directly (with behavioral `clk_wiz_0.sv` and `clk_wiz_1.sv` stubs), exercising `BTN0` reset synchronizers, BRAM boot initialization (`boot.mem`), 115200 8N1 UART pins, and VGA pins.
@@ -317,12 +338,12 @@ Key simulator features:
   - [x] Hardware UART (`uart.sv`) with 64-byte RX/TX FIFOs, framing/break recovery, and W1C error flags.
   - [x] Top-level Arty A7-100T wrapper (`arty_a7_top.sv`) with per-domain reset synchronizers and synchronous resets across all RTL.
   - [x] Cross-platform (Linux & macOS) Verilator + SDL2 + PTY simulator (`cpu/multi-cycle/sim/`) targeting `arty_a7_top.sv` with Fast & Pin-Accurate VGA modes and PGO support.
-  - [x] Target BSP/HAL refactoring (`Programs/bsp/`) unifying `single_cycle` and `multi_cycle` across all C apps.
+  - [x] Target BSP/HAL refactoring (`Programs/bsp/`) and shared `Programs/lib/` helper libraries (`gfx`, `font5x7`, `font8x8`, `imath`, `fmt`) unifying `single_cycle` and `multi_cycle` across all C apps, RiskOS, FreeRTOS, and compliance.
   - [x] `Zicsr` CSR instructions & `Zicntr`/M-mode counter & info CSRs (`csr_unit.sv`, `STATE_CSR`).
   - [x] Trap/exception & M-mode privilege support (illegal-instruction/CSR & misaligned-address decode, `mstatus`/`mtvec`/`mepc`/`mcause`/`mtval`, `ECALL`/`EBREAK`/`MRET`, `STATE_TRAP`/`STATE_MRET`).
-  - [x] Official `riscv-tests` compliance runner (`Programs/riscv-compliance/`: 58 tests across `rv32ui`, `rv32um`, and `rv32mi`).
+  - [x] Official `riscv-tests` compliance runner (`Programs/riscv-compliance/`: 58/58 tests verified across `rv32ui`, `rv32um`, and `rv32mi`).
   - [x] Vivado bitstream synthesis & timing closure (closed at 94.0 MHz CPU / 83.46 MHz VGA with 0-cycle `eff_addr` bypass and tuned Vivado synthesis/implementation strategies; `ALUOut`/`MDR` staging evaluated and skipped to preserve CPI).
-  - [x] Physical hardware bring-up and verification on Arty A7-100T silicon (`dvd_bounce`, `GoL`, `mandelbrot`, `wireframe`, `chronometer`, and `freq_meter` verified over UART + VGA at 94 MHz) — Phase 2 base hardware RTL complete.
+  - [x] Physical hardware bring-up and verification on Arty A7-100T silicon (all 12 `Programs/apps/`, `freertos_demo`, `riskos`, and `riscv_compliance` verified over UART + VGA at 94 MHz) — Phase 2 base hardware RTL complete.
   - [x] VGA color depth & DAC hardware upgrade (16-bit RGB565 output in `vga_controller.sv` on ChipKit shield headers `ck_io26`–`ck_io41` + `ck_io12`/`ck_io13`, wired to a physical 16-pin binary-weighted resistor DAC and verified on hardware with `vga_color_test`).
   - [x] Fast binary UART bootloader (`uart_boot`, CRC32 + VGA progress bar + `upload.py`, expanding user RAM to 248 KB), Preemptive FreeRTOS demo, and CoreMark/Dhrystone benchmarks.
   - [x] M-mode RTOS & interrupt upgrades: CLINT MMIO timer (`mtime`/`mtimecmp` + `MTI` + `mie`/`mip` + `time`/`timeh`), UART RX & VBlank `MEI` interrupts, and MMIO soft-reset (`SYS_RESET`).

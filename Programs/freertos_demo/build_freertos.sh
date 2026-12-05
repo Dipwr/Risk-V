@@ -38,6 +38,7 @@ CHIP_EXT_DIR="$PORT_DIR/chip_specific_extensions/RV32I_CLINT_no_extensions"
 INCLUDES=(
 	"-I$SCRIPT_DIR"
 	"-I$BSP_DIR/../include"
+	"-I$PROGRAMS_DIR/lib/include"
 	"-I$KERNEL_DIR/include"
 	"-I$PORT_DIR"
 	"-I$CHIP_EXT_DIR"
@@ -47,6 +48,8 @@ CFLAGS=(
 	-march="${TARGET_MARCH}"
 	-mabi=ilp32
 	-O2
+	-ffunction-sections
+	-fdata-sections
 	"-D${TARGET_MACRO}"
 	-DportasmHANDLE_INTERRUPT=freertos_unhandled_irq
 	"${INCLUDES[@]}"
@@ -68,6 +71,8 @@ SRCS_C=(
 	"$PORT_DIR/port.c"
 	"$BSP_DIR/hal.c"
 	"$PROGRAMS_DIR/lib/syscalls.c"
+	"$PROGRAMS_DIR/lib/gfx.c"
+	"$PROGRAMS_DIR/lib/font5x7.c"
 )
 
 OBJS=()
@@ -94,7 +99,7 @@ OBJS+=("$OUT_DIR/boot.o")
 
 echo "[LD] $OUT_DIR/program.elf"
 "${PREFIX}gcc" -march="${TARGET_MARCH}" -mabi=ilp32 -T "$BSP_DIR/linker.ld" \
-	--specs=nano.specs -nostartfiles -Wl,-m,elf32lriscv \
+	--specs=nano.specs -nostartfiles -Wl,-m,elf32lriscv -Wl,--gc-sections \
 	"${OBJS[@]}" -lc -lm -lgcc -o "$OUT_DIR/program.elf"
 
 "${PREFIX}objcopy" -O binary "$OUT_DIR/program.elf" "$OUT_DIR/program.bin"

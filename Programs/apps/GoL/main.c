@@ -5,6 +5,7 @@
  */
 
 #include "bsp.h"
+#include "gfx.h"
 #include <stdint.h>
 
 #define GRID_W 64
@@ -16,13 +17,10 @@
 #define OFFSET_Y ((SCREEN_HEIGHT - (GRID_H * CELL_SIZE)) / 2) // 20 px margin
 
 /* --- Color Palette (RGB565 format: 5-bit Red, 6-bit Green, 5-bit Blue) --- */
-#define MAKE_RGB(r, g, b)                                                      \
-  ((uint16_t)((((r) & 0x1F) << 11) | (((g) & 0x3F) << 5) | ((b) & 0x1F)))
-
-#define COLOR_BG ((uint16_t)0x0000)       // Pure Black
-#define COLOR_BORDER MAKE_RGB(15, 31, 31) // Bright bluish-gray frame
-#define COLOR_ALIVE MAKE_RGB(0, 63, 10)   // High-visibility Lime Green
-#define COLOR_DEAD MAKE_RGB(2, 8, 8)      // Dark slate background cell
+#define COLOR_BG GFX_BLACK              // Pure Black
+#define COLOR_BORDER RGB565(15, 31, 31) // Bright bluish-gray frame
+#define COLOR_ALIVE RGB565(0, 63, 10)   // High-visibility Lime Green
+#define COLOR_DEAD RGB565(2, 8, 8)      // Dark slate background cell
 
 /* 8-bit Byte Grid Arrays */
 static uint8_t grid[GRID_SIZE];
@@ -47,28 +45,9 @@ static inline void set_cell(int x, int y, uint8_t val) {
 }
 
 /* --- Graphics Rendering Routines --- */
-void clear_page(int page, uint16_t color) {
-  volatile uint16_t *vram = bsp_vram_page(page);
-  for (int i = 0; i < PAGE_PIXELS; i++) {
-    vram[i] = color;
-  }
-}
-
 void draw_frame_border(int page) {
-  volatile uint16_t *vram = bsp_vram_page(page);
-  int min_x = OFFSET_X - 1;
-  int max_x = OFFSET_X + (GRID_W * CELL_SIZE);
-  int min_y = OFFSET_Y - 1;
-  int max_y = OFFSET_Y + (GRID_H * CELL_SIZE);
-
-  for (int x = min_x; x <= max_x; x++) {
-    vram[(min_y * SCREEN_WIDTH) + x] = COLOR_BORDER;
-    vram[(max_y * SCREEN_WIDTH) + x] = COLOR_BORDER;
-  }
-  for (int y = min_y; y <= max_y; y++) {
-    vram[(y * SCREEN_WIDTH) + min_x] = COLOR_BORDER;
-    vram[(y * SCREEN_WIDTH) + max_x] = COLOR_BORDER;
-  }
+  gfx_draw_rect(page, OFFSET_X - 1, OFFSET_Y - 1, (GRID_W * CELL_SIZE) + 2,
+                (GRID_H * CELL_SIZE) + 2, COLOR_BORDER);
 }
 
 void render_grid(int page) {
@@ -242,8 +221,8 @@ void seed_grid_patterns(void) {
 }
 
 void setup_display(void) {
-  clear_page(0, COLOR_BG);
-  clear_page(1, COLOR_BG);
+  gfx_clear(0, COLOR_BG);
+  gfx_clear(1, COLOR_BG);
   draw_frame_border(0);
   draw_frame_border(1);
 }

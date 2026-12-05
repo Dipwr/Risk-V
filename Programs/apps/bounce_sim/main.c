@@ -5,40 +5,21 @@
  */
 
 #include "bsp.h"
+#include "gfx.h"
+#include "imath.h"
 #include <stdint.h>
 
-// 16-bit RGB565 Color Macro (5-bit Red, 6-bit Green, 5-bit Blue)
-#define MAKE_RGB(r, g, b)                                                      \
-  ((uint16_t)((((r) & 0x1F) << 11) | (((g) & 0x3F) << 5) | ((b) & 0x1F)))
-
-#define COLOR_BLACK ((uint16_t)0x0000)
-#define COLOR_WHITE MAKE_RGB(31, 63, 31)
-#define COLOR_GRAY MAKE_RGB(15, 31, 15)
-#define COLOR_RED MAKE_RGB(31, 0, 0)
-#define COLOR_GREEN MAKE_RGB(0, 63, 0)
-#define COLOR_BLUE MAKE_RGB(0, 0, 31)
-#define COLOR_YELLOW MAKE_RGB(31, 63, 0)
-#define COLOR_CYAN MAKE_RGB(0, 63, 31)
-#define COLOR_MAGENTA MAKE_RGB(31, 0, 31)
-#define COLOR_ORANGE MAKE_RGB(31, 36, 0)
-#define COLOR_LIME MAKE_RGB(18, 63, 0)
-
-int64_t __divdi3(int64_t a, int64_t b) {
-  if (b == 0)
-    return 0;
-  int neg = (a < 0) ^ (b < 0);
-  uint64_t num = (a < 0) ? -a : a;
-  uint64_t den = (b < 0) ? -b : b;
-  uint64_t quot = 0, rem = 0;
-  for (int i = 63; i >= 0; i--) {
-    rem = (rem << 1) | ((num >> i) & 1);
-    if (rem >= den) {
-      rem -= den;
-      quot |= (1ULL << i);
-    }
-  }
-  return neg ? -(int64_t)quot : (int64_t)quot;
-}
+#define COLOR_BLACK  GFX_BLACK
+#define COLOR_WHITE  GFX_WHITE
+#define COLOR_GRAY   RGB565(15, 31, 15)
+#define COLOR_RED    GFX_RED
+#define COLOR_GREEN  GFX_GREEN
+#define COLOR_BLUE   GFX_BLUE
+#define COLOR_YELLOW GFX_YELLOW
+#define COLOR_CYAN   GFX_CYAN
+#define COLOR_MAGENTA GFX_MAGENTA
+#define COLOR_ORANGE RGB565(31, 36, 0)
+#define COLOR_LIME   RGB565(18, 63, 0)
 
 // ----------------------------------------------------------------------------
 // 2. FIXED-POINT Q16.16 ARITHMETIC & MATH FUNCTIONS
@@ -57,33 +38,9 @@ static inline fixed_t fixed_div(fixed_t a, fixed_t b) {
   return (fixed_t)((((int64_t)a) << FIXED_SHIFT) / b);
 }
 
-static uint32_t isqrt(uint32_t val) {
-  uint32_t res = 0;
-  uint32_t bit = 1u << 30;
-  while (bit > val)
-    bit >>= 2;
-  while (bit != 0) {
-    if (val >= res + bit) {
-      val -= res + bit;
-      res = (res >> 1) + bit;
-    } else {
-      res >>= 1;
-    }
-    bit >>= 2;
-  }
-  return res;
-}
-
 // ----------------------------------------------------------------------------
 // 3. GRAPHICS RENDERER (16-BIT RGB565)
 // ----------------------------------------------------------------------------
-void clear_screen(int page, uint16_t color) {
-  volatile uint16_t *vram = bsp_vram_page(page);
-  for (uint32_t i = 0; i < PAGE_PIXELS; i++) {
-    vram[i] = color;
-  }
-}
-
 void draw_filled_circle(int page, int cx, int cy, int radius, uint16_t color) {
   int r2 = radius * radius;
   volatile uint16_t *vram = bsp_vram_page(page);
@@ -93,7 +50,7 @@ void draw_filled_circle(int page, int cx, int cy, int radius, uint16_t color) {
     if (py < 0 || py >= SCREEN_HEIGHT)
       continue;
 
-    int max_x = isqrt(r2 - dy * dy);
+    int max_x = isqrt_u32(r2 - dy * dy);
     int start_x = cx - max_x;
     int end_x = cx + max_x;
 
@@ -243,7 +200,7 @@ void update_physics(void) {
       uint32_t min_dist_sq = (uint32_t)(min_dist * min_dist);
 
       if (dist_sq < min_dist_sq && dist_sq > 0) {
-        uint32_t dist = isqrt(dist_sq);
+        uint32_t dist = isqrt_u32(dist_sq);
         if (dist == 0)
           continue;
 
@@ -286,8 +243,8 @@ int main(void) {
 
   init_physics();
 
-  clear_screen(0, COLOR_BLACK);
-  clear_screen(1, COLOR_BLACK);
+  gfx_clear(0, COLOR_BLACK);
+  gfx_clear(1, COLOR_BLACK);
 
   while (1) {
     if (bsp_key_avail()) {
@@ -297,7 +254,7 @@ int main(void) {
 
     uint32_t back_page = active_page ^ 1;
 
-    clear_screen(back_page, COLOR_BLACK);
+    gfx_clear(back_page, COLOR_BLACK);
     update_physics();
     draw_spawner_pipe(back_page, SPAWN_X, SPAWN_Y);
 

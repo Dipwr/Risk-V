@@ -113,7 +113,7 @@ rm -rf "$OUT_DIR"
 mkdir -p "$OUT_DIR"
 
 OBJS=()
-CFLAGS=(-march=${TARGET_MARCH} -mabi=ilp32 -O2 "-D${TARGET_MACRO}" -Ibsp/include)
+CFLAGS=(-march=${TARGET_MARCH} -mabi=ilp32 -O2 -ffunction-sections -fdata-sections "-D${TARGET_MACRO}" -Ibsp/include -Ilib/include)
 
 # 1. Collect all app subdirectories as include paths (-I)
 INCLUDES=("-I$APP_DIR")
@@ -145,14 +145,17 @@ while IFS= read -r src; do
 	OBJS+=("$obj_name")
 done < <(find "$APP_DIR" -type f -name "*.S" | sort)
 
-# 4. Compile BSP HAL & Shared Syscalls
+# 4. Compile BSP HAL & Shared Libraries
 echo "[CC] $BSP_DIR/hal.c"
 ${PREFIX}gcc -c "${CFLAGS[@]}" "$BSP_DIR/hal.c" -o "$OUT_DIR/hal.o"
 OBJS+=("$OUT_DIR/hal.o")
 
-echo "[CC] lib/syscalls.c"
-${PREFIX}gcc -c "${CFLAGS[@]}" lib/syscalls.c -o "$OUT_DIR/syscalls.o"
-OBJS+=("$OUT_DIR/syscalls.o")
+while IFS= read -r src; do
+	obj_name="$OUT_DIR/$(basename "${src%.c}").o"
+	echo "[CC] $src"
+	${PREFIX}gcc -c "${CFLAGS[@]}" "$src" -o "$obj_name"
+	OBJS+=("$obj_name")
+done < <(find lib -maxdepth 1 -type f -name "*.c" | sort)
 
 # 5. Assemble Target Boot Wrapper
 echo "[AS] $BSP_DIR/boot.s"
@@ -161,7 +164,7 @@ OBJS+=("$OUT_DIR/boot.o")
 
 # 6. Link Everything (-nostartfiles skips crt0.o and uses target boot.s)
 echo "[LD] Linking -> $OUT_DIR/program.elf"
-${PREFIX}gcc -march=${TARGET_MARCH} -mabi=ilp32 -T "$BSP_DIR/linker.ld" --specs=nano.specs -nostartfiles -Wl,-m,elf32lriscv \
+${PREFIX}gcc -march=${TARGET_MARCH} -mabi=ilp32 -T "$BSP_DIR/linker.ld" --specs=nano.specs -nostartfiles -Wl,-m,elf32lriscv -Wl,--gc-sections \
 	"${OBJS[@]}" -lc -lm -lgcc -o "$OUT_DIR/program.elf"
 
 # 7. Generate Binary & Wozmon Hex Payload

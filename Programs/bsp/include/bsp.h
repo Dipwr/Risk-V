@@ -62,4 +62,46 @@ void bsp_irq_clear(uint32_t mask);
 void bsp_soft_reset(void) __attribute__((noreturn));
 void bsp_exit(void) __attribute__((noreturn));
 
+static inline uint64_t bsp_read_cycle(void) {
+#ifdef TARGET_MULTI_CYCLE
+  uint32_t hi0, lo, hi1;
+  do {
+    __asm__ volatile("rdcycleh %0" : "=r"(hi0));
+    __asm__ volatile("rdcycle  %0" : "=r"(lo));
+    __asm__ volatile("rdcycleh %0" : "=r"(hi1));
+  } while (hi0 != hi1);
+  return ((uint64_t)hi0 << 32) | (uint64_t)lo;
+#else
+  return 0ULL;
+#endif
+}
+
+static inline uint64_t bsp_read_instret(void) {
+#ifdef TARGET_MULTI_CYCLE
+  uint32_t hi0, lo, hi1;
+  do {
+    __asm__ volatile("rdinstreth %0" : "=r"(hi0));
+    __asm__ volatile("rdinstret  %0" : "=r"(lo));
+    __asm__ volatile("rdinstreth %0" : "=r"(hi1));
+  } while (hi0 != hi1);
+  return ((uint64_t)hi0 << 32) | (uint64_t)lo;
+#else
+  return 0ULL;
+#endif
+}
+
+static inline uint64_t bsp_read_time_csr(void) {
+#ifdef TARGET_MULTI_CYCLE
+  uint32_t hi0, lo, hi1;
+  do {
+    __asm__ volatile("rdtimeh %0" : "=r"(hi0));
+    __asm__ volatile("rdtime  %0" : "=r"(lo));
+    __asm__ volatile("rdtimeh %0" : "=r"(hi1));
+  } while (hi0 != hi1);
+  return ((uint64_t)hi0 << 32) | (uint64_t)lo;
+#else
+  return 0ULL;
+#endif
+}
+
 #endif /* BSP_H */

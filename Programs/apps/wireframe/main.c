@@ -4,10 +4,12 @@
  */
 
 #include "bsp.h"
+#include "gfx.h"
+#include "imath.h"
 #include <stdint.h>
 
-#define COLOR_WHITE ((uint16_t)0xFFFF)
-#define COLOR_BLACK ((uint16_t)0x0000)
+#define COLOR_WHITE GFX_WHITE
+#define COLOR_BLACK GFX_BLACK
 
 struct Vec3 {
   int x, y, z;
@@ -17,60 +19,6 @@ struct Vec2 {
 };
 
 #include "model_data.h"
-
-int iabs(int v) { return (v < 0) ? -v : v; }
-
-int16_t isin(uint8_t angle) {
-  static const int16_t sin_quad[65] = {
-      0,   6,   12,  18,  25,  31,  37,  43,  49,  56,  62,  68,  74,
-      80,  86,  92,  97,  103, 109, 115, 120, 126, 131, 136, 142, 147,
-      152, 157, 162, 167, 171, 176, 180, 185, 189, 193, 197, 201, 205,
-      208, 212, 215, 219, 222, 225, 228, 231, 233, 236, 238, 240, 242,
-      244, 246, 247, 249, 250, 251, 252, 253, 254, 255, 255, 256, 256};
-  if (angle <= 64)
-    return sin_quad[angle];
-  if (angle <= 128)
-    return sin_quad[128 - angle];
-  if (angle <= 192)
-    return -sin_quad[angle - 128];
-  return -sin_quad[256 - angle];
-}
-
-int16_t icos(uint8_t angle) { return isin(angle + 64); }
-
-void clear_buffer_page(int page, uint16_t color) {
-  volatile uint16_t *vram = bsp_vram_page(page);
-  for (int i = 0; i < PAGE_PIXELS; i++) {
-    vram[i] = color;
-  }
-}
-
-void draw_line(int page, int x0, int y0, int x1, int y1, uint16_t color) {
-  int dx = iabs(x1 - x0);
-  int sx = (x0 < x1) ? 1 : -1;
-  int dy = -iabs(y1 - y0);
-  int sy = (y0 < y1) ? 1 : -1;
-  int err = dx + dy, e2;
-  volatile uint16_t *vram = bsp_vram_page(page);
-
-  while (1) {
-    if (x0 >= 0 && x0 < SCREEN_WIDTH && y0 >= 0 && y0 < SCREEN_HEIGHT) {
-      vram[(y0 * SCREEN_WIDTH) + x0] = color;
-    }
-    if (x0 == x1 && y0 == y1)
-      break;
-
-    e2 = 2 * err;
-    if (e2 >= dy) {
-      err += dy;
-      x0 += sx;
-    }
-    if (e2 <= dx) {
-      err += dx;
-      y0 += sy;
-    }
-  }
-}
 
 int main(void) {
   uint32_t active_page = 0;
@@ -83,8 +31,8 @@ int main(void) {
     }
   }
 
-  clear_buffer_page(0, COLOR_WHITE);
-  clear_buffer_page(1, COLOR_WHITE);
+  gfx_clear(0, COLOR_WHITE);
+  gfx_clear(1, COLOR_WHITE);
   int vsync_on = 0;
   bsp_set_vsync(vsync_on);
   bsp_set_page(0);
@@ -108,9 +56,10 @@ int main(void) {
     for (int i = 0; i < NUM_EDGES; i++) {
       int v0 = edges[i][0];
       int v1 = edges[i][1];
-      draw_line(back_page, proj_history[back_page][v0].x,
-                proj_history[back_page][v0].y, proj_history[back_page][v1].x,
-                proj_history[back_page][v1].y, COLOR_WHITE);
+      gfx_draw_line(back_page, proj_history[back_page][v0].x,
+                    proj_history[back_page][v0].y,
+                    proj_history[back_page][v1].x,
+                    proj_history[back_page][v1].y, COLOR_WHITE);
     }
 
     int cx = icos(angle_x);
@@ -146,9 +95,10 @@ int main(void) {
     for (int i = 0; i < NUM_EDGES; i++) {
       int v0 = edges[i][0];
       int v1 = edges[i][1];
-      draw_line(back_page, proj_history[back_page][v0].x,
-                proj_history[back_page][v0].y, proj_history[back_page][v1].x,
-                proj_history[back_page][v1].y, COLOR_BLACK);
+      gfx_draw_line(back_page, proj_history[back_page][v0].x,
+                    proj_history[back_page][v0].y,
+                    proj_history[back_page][v1].x,
+                    proj_history[back_page][v1].y, COLOR_BLACK);
     }
 
     active_page = back_page;
@@ -159,7 +109,7 @@ int main(void) {
   }
 
   bsp_set_vsync(1);
-  clear_buffer_page(0, COLOR_WHITE);
+  gfx_clear(0, COLOR_WHITE);
   bsp_exit();
   return 0;
 }

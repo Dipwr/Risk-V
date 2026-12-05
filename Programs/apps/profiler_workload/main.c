@@ -14,16 +14,15 @@
  */
 
 #include "bsp.h"
+#include "gfx.h"
+#include "imath.h"
 #include <stdint.h>
 
-#define MAKE_RGB(r, g, b)                                                      \
-  ((uint16_t)((((r) & 0x1F) << 11) | (((g) & 0x3F) << 5) | ((b) & 0x1F)))
-
-#define COLOR_BLACK ((uint16_t)0x0000)
-#define COLOR_WHITE ((uint16_t)0xFFFF)
-#define COLOR_CYAN ((uint16_t)0x07FF)
-#define COLOR_YELLOW ((uint16_t)0xFFE0)
-#define COLOR_MAGENTA ((uint16_t)0xF81F)
+#define COLOR_BLACK GFX_BLACK
+#define COLOR_WHITE GFX_WHITE
+#define COLOR_CYAN GFX_CYAN
+#define COLOR_YELLOW GFX_YELLOW
+#define COLOR_MAGENTA GFX_MAGENTA
 
 /* --- 16-BIT FIXED-POINT MATH (8.8 FIXED POINT) --- */
 #define FP_SHIFT 8
@@ -32,38 +31,6 @@
 #define FP_TO_INT(x) ((x) >> FP_SHIFT)
 #define FP_MUL(a, b) (((a) * (b)) >> FP_SHIFT)
 #define FP_DIV(a, b) (((a) << FP_SHIFT) / (b))
-
-/* Fast Integer Sine Table (256 entries = 360 degrees, 8.8 fixed point: -256 to
- * +256) */
-static const int16_t sin_table[256] = {
-    0,    6,    12,   18,   25,   31,   37,   43,   49,   56,   62,   68,
-    74,   80,   86,   92,   97,   103,  109,  115,  120,  126,  131,  136,
-    142,  147,  152,  157,  162,  167,  171,  176,  180,  185,  189,  193,
-    197,  201,  205,  208,  212,  215,  219,  222,  225,  228,  231,  233,
-    236,  238,  240,  242,  244,  246,  247,  249,  250,  251,  252,  253,
-    254,  254,  255,  255,  255,  255,  255,  254,  254,  253,  252,  251,
-    250,  249,  247,  246,  244,  242,  240,  238,  236,  233,  231,  228,
-    225,  222,  219,  215,  212,  208,  205,  201,  197,  193,  189,  185,
-    180,  176,  171,  167,  162,  157,  152,  147,  142,  136,  131,  126,
-    120,  115,  109,  103,  97,   92,   86,   80,   74,   68,   62,   56,
-    49,   43,   37,   31,   25,   18,   12,   6,    0,    -6,   -12,  -18,
-    -25,  -31,  -37,  -43,  -49,  -56,  -62,  -68,  -74,  -80,  -86,  -92,
-    -97,  -103, -109, -115, -120, -126, -131, -136, -142, -147, -152, -157,
-    -162, -167, -171, -176, -180, -185, -189, -193, -197, -201, -205, -208,
-    -212, -215, -219, -222, -225, -228, -231, -233, -236, -238, -240, -242,
-    -244, -246, -247, -249, -250, -251, -252, -253, -254, -254, -255, -255,
-    -255, -255, -255, -254, -254, -253, -252, -251, -250, -249, -247, -246,
-    -244, -242, -240, -238, -236, -233, -231, -228, -225, -222, -219, -215,
-    -212, -208, -205, -201, -197, -193, -189, -185, -180, -176, -171, -167,
-    -162, -157, -152, -147, -142, -136, -131, -126, -120, -115, -109, -103,
-    -97,  -92,  -86,  -80,  -74,  -68,  -62,  -56,  -49,  -43,  -37,  -31,
-    -25,  -18,  -12,  -6};
-
-static inline int16_t fp_sin(uint8_t angle) { return sin_table[angle]; }
-
-static inline int16_t fp_cos(uint8_t angle) {
-  return sin_table[(uint8_t)(angle + 64)];
-}
 
 /* --- 3D MESH DEFINITION (Cube with 8 vertices, 12 edges) --- */
 typedef struct {
@@ -81,54 +48,13 @@ static const Edge cube_edges[12] = {{0, 1}, {1, 2}, {2, 3}, {3, 0},
                                     {4, 5}, {5, 6}, {6, 7}, {7, 4},
                                     {0, 4}, {1, 5}, {2, 6}, {3, 7}};
 
-/* --- FAST GRAPHICS ROUTINES --- */
-static inline int iabs(int v) { return (v < 0) ? -v : v; }
-
-static inline void put_pixel(int page, int x, int y, uint16_t color) {
-  if ((uint32_t)x < SCREEN_WIDTH && (uint32_t)y < SCREEN_HEIGHT) {
-    bsp_vram_page(page)[(y * SCREEN_WIDTH) + x] = color;
-  }
-}
-
-void clear_page(int page, uint16_t color) {
-  uint32_t c32 = (uint32_t)color | ((uint32_t)color << 16);
-  volatile uint32_t *p32 = (volatile uint32_t *)bsp_vram_page(page);
-  for (int i = 0; i < PAGE_PIXELS / 2; i++) {
-    p32[i] = c32;
-  }
-}
-
-void draw_line(int page, int x0, int y0, int x1, int y1, uint16_t color) {
-  int dx = iabs(x1 - x0);
-  int sx = (x0 < x1) ? 1 : -1;
-  int dy = -iabs(y1 - y0);
-  int sy = (y0 < y1) ? 1 : -1;
-  int err = dx + dy;
-  int e2;
-
-  while (1) {
-    put_pixel(page, x0, y0, color);
-    if (x0 == x1 && y0 == y1)
-      break;
-    e2 = err << 1;
-    if (e2 >= dy) {
-      err += dy;
-      x0 += sx;
-    }
-    if (e2 <= dx) {
-      err += dx;
-      y0 += sy;
-    }
-  }
-}
-
 /* Background generator: exercises math/modulo pipeline */
 void render_procedural_background(int page, uint8_t time) {
   volatile uint16_t *vram = bsp_vram_page(page);
   for (int y = 0; y < SCREEN_HEIGHT; y += 4) {
     for (int x = 0; x < SCREEN_WIDTH; x += 4) {
       uint8_t val = (uint8_t)((x ^ y) + time);
-      uint16_t col = MAKE_RGB(val >> 3, (val >> 2) & 0x1F, (x + y) >> 4);
+      uint16_t col = RGB565(val >> 3, (val >> 2) & 0x1F, (x + y) >> 4);
 
       // Fill 4x4 block
       for (int dy = 0; dy < 4; dy++) {
@@ -160,9 +86,9 @@ int main(void) {
     render_procedural_background(back_page, (uint8_t)frame);
 
     // 2. Fixed-point Trigonometric Matrix Transform (RV32M MUL heavy)
-    int16_t sin_x = fp_sin(angle_x), cos_x = fp_cos(angle_x);
-    int16_t sin_y = fp_sin(angle_y), cos_y = fp_cos(angle_y);
-    int16_t sin_z = fp_sin(angle_z), cos_z = fp_cos(angle_z);
+    int16_t sin_x = isin(angle_x), cos_x = icos(angle_x);
+    int16_t sin_y = isin(angle_y), cos_y = icos(angle_y);
+    int16_t sin_z = isin(angle_z), cos_z = icos(angle_z);
 
     int proj_x[8], proj_y[8];
 
@@ -196,8 +122,8 @@ int main(void) {
     for (int e = 0; e < 12; e++) {
       int u = cube_edges[e].u;
       int v = cube_edges[e].v;
-      draw_line(back_page, proj_x[u], proj_y[u], proj_x[v], proj_y[v],
-                COLOR_WHITE);
+      gfx_draw_line(back_page, proj_x[u], proj_y[u], proj_x[v], proj_y[v],
+                    COLOR_WHITE);
     }
 
     // 4. Hardware Page Flip via MMIO

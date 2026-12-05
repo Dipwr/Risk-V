@@ -14,21 +14,20 @@
  */
 
 #include "bsp.h"
+#include "fmt.h"
+#include "gfx.h"
 #include <stdint.h>
 
-#define MAKE_RGB(r, g, b)                                                      \
-  ((uint16_t)((((r) & 0x1F) << 11) | (((g) & 0x3F) << 5) | ((b) & 0x1F)))
-
-#define C_BG      MAKE_RGB(1, 3, 6)
-#define C_HDR     MAKE_RGB(3, 8, 16)
-#define C_PANEL   MAKE_RGB(2, 5, 10)
-#define C_BORDER  MAKE_RGB(8, 18, 12)
-#define C_WHITE   MAKE_RGB(31, 63, 31)
-#define C_GRAY    MAKE_RGB(20, 42, 20)
-#define C_CYAN    MAKE_RGB(0, 63, 31)
-#define C_GREEN   MAKE_RGB(4, 63, 10)
-#define C_AMBER   MAKE_RGB(31, 46, 0)
-#define C_MAGENTA MAKE_RGB(28, 18, 31)
+#define C_BG      RGB565(1, 3, 6)
+#define C_HDR     RGB565(3, 8, 16)
+#define C_PANEL   RGB565(2, 5, 10)
+#define C_BORDER  RGB565(8, 18, 12)
+#define C_WHITE   GFX_WHITE
+#define C_GRAY    RGB565(20, 42, 20)
+#define C_CYAN    GFX_CYAN
+#define C_GREEN   RGB565(4, 63, 10)
+#define C_AMBER   RGB565(31, 46, 0)
+#define C_MAGENTA RGB565(28, 18, 31)
 
 #define BOOT_PROBE_US 10000U /* Fast 10 ms warmup sample on startup */
 
@@ -43,74 +42,6 @@ static const char *const k_gate_labels[] = {"10 MS", "100 MS", "1.0 S",
                                             "5.0 S"};
 #define NUM_WINDOWS 4
 #define DEFAULT_WIN_IDX 2 /* 1.0 s */
-
-/* 5x7 uppercase bitmap font (ASCII 32..95) */
-static const uint8_t font5x7[64][5] = {
-    {0x00, 0x00, 0x00, 0x00, 0x00}, /* ' ' */
-    {0x00, 0x00, 0x5F, 0x00, 0x00}, /* '!' */
-    {0x00, 0x07, 0x00, 0x07, 0x00}, /* '"' */
-    {0x14, 0x7F, 0x14, 0x7F, 0x14}, /* '#' */
-    {0x24, 0x2A, 0x7F, 0x2A, 0x12}, /* '$' */
-    {0x23, 0x13, 0x08, 0x64, 0x62}, /* '%' */
-    {0x36, 0x49, 0x55, 0x22, 0x50}, /* '&' */
-    {0x00, 0x05, 0x03, 0x00, 0x00}, /* ''' */
-    {0x00, 0x1C, 0x22, 0x41, 0x00}, /* '(' */
-    {0x00, 0x41, 0x22, 0x1C, 0x00}, /* ')' */
-    {0x14, 0x08, 0x3E, 0x08, 0x14}, /* '*' */
-    {0x08, 0x08, 0x3E, 0x08, 0x08}, /* '+' */
-    {0x00, 0x50, 0x30, 0x00, 0x00}, /* ',' */
-    {0x08, 0x08, 0x08, 0x08, 0x08}, /* '-' */
-    {0x00, 0x60, 0x60, 0x00, 0x00}, /* '.' */
-    {0x20, 0x10, 0x08, 0x04, 0x02}, /* '/' */
-    {0x3E, 0x51, 0x49, 0x45, 0x3E}, /* '0' */
-    {0x00, 0x42, 0x7F, 0x40, 0x00}, /* '1' */
-    {0x42, 0x61, 0x51, 0x49, 0x46}, /* '2' */
-    {0x21, 0x41, 0x45, 0x4B, 0x31}, /* '3' */
-    {0x18, 0x14, 0x12, 0x7F, 0x10}, /* '4' */
-    {0x27, 0x45, 0x45, 0x45, 0x39}, /* '5' */
-    {0x3C, 0x4A, 0x49, 0x49, 0x30}, /* '6' */
-    {0x01, 0x71, 0x09, 0x05, 0x03}, /* '7' */
-    {0x36, 0x49, 0x49, 0x49, 0x36}, /* '8' */
-    {0x06, 0x49, 0x49, 0x29, 0x1E}, /* '9' */
-    {0x00, 0x36, 0x36, 0x00, 0x00}, /* ':' */
-    {0x00, 0x56, 0x36, 0x00, 0x00}, /* ';' */
-    {0x08, 0x14, 0x22, 0x41, 0x00}, /* '<' */
-    {0x14, 0x14, 0x14, 0x14, 0x14}, /* '=' */
-    {0x00, 0x41, 0x22, 0x14, 0x08}, /* '>' */
-    {0x02, 0x01, 0x51, 0x09, 0x06}, /* '?' */
-    {0x32, 0x49, 0x79, 0x41, 0x3E}, /* '@' */
-    {0x7E, 0x11, 0x11, 0x11, 0x7E}, /* 'A' */
-    {0x7F, 0x49, 0x49, 0x49, 0x36}, /* 'B' */
-    {0x3E, 0x41, 0x41, 0x41, 0x22}, /* 'C' */
-    {0x7F, 0x41, 0x41, 0x22, 0x1C}, /* 'D' */
-    {0x7F, 0x49, 0x49, 0x49, 0x41}, /* 'E' */
-    {0x7F, 0x09, 0x09, 0x09, 0x01}, /* 'F' */
-    {0x3E, 0x41, 0x49, 0x49, 0x7A}, /* 'G' */
-    {0x7F, 0x08, 0x08, 0x08, 0x7F}, /* 'H' */
-    {0x00, 0x41, 0x7F, 0x41, 0x00}, /* 'I' */
-    {0x20, 0x40, 0x41, 0x3F, 0x01}, /* 'J' */
-    {0x7F, 0x08, 0x14, 0x22, 0x41}, /* 'K' */
-    {0x7F, 0x40, 0x40, 0x40, 0x40}, /* 'L' */
-    {0x7F, 0x02, 0x0C, 0x02, 0x7F}, /* 'M' */
-    {0x7F, 0x04, 0x08, 0x10, 0x7F}, /* 'N' */
-    {0x3E, 0x41, 0x41, 0x41, 0x3E}, /* 'O' */
-    {0x7F, 0x09, 0x09, 0x09, 0x06}, /* 'P' */
-    {0x3E, 0x41, 0x51, 0x21, 0x5E}, /* 'Q' */
-    {0x7F, 0x09, 0x19, 0x29, 0x46}, /* 'R' */
-    {0x46, 0x49, 0x49, 0x49, 0x31}, /* 'S' */
-    {0x01, 0x01, 0x7F, 0x01, 0x01}, /* 'T' */
-    {0x3F, 0x40, 0x40, 0x40, 0x3F}, /* 'U' */
-    {0x1F, 0x20, 0x40, 0x20, 0x1F}, /* 'V' */
-    {0x3F, 0x40, 0x38, 0x40, 0x3F}, /* 'W' */
-    {0x63, 0x14, 0x08, 0x14, 0x63}, /* 'X' */
-    {0x07, 0x08, 0x70, 0x08, 0x07}, /* 'Y' */
-    {0x61, 0x51, 0x49, 0x45, 0x43}, /* 'Z' */
-    {0x00, 0x7F, 0x41, 0x41, 0x00}, /* '[' */
-    {0x02, 0x04, 0x08, 0x10, 0x20}, /* '\' */
-    {0x00, 0x41, 0x41, 0x7F, 0x00}, /* ']' */
-    {0x04, 0x02, 0x01, 0x02, 0x04}, /* '^' */
-    {0x40, 0x40, 0x40, 0x40, 0x40}, /* '_' */
-};
 
 typedef struct {
   uint64_t dt_us;
@@ -136,36 +67,6 @@ typedef struct {
 static volatile uint32_t g_bench_sink = 0;
 
 #ifdef TARGET_MULTI_CYCLE
-static inline uint64_t read_csr_cycle(void) {
-  uint32_t hi0, lo, hi1;
-  do {
-    __asm__ volatile("rdcycleh %0" : "=r"(hi0));
-    __asm__ volatile("rdcycle  %0" : "=r"(lo));
-    __asm__ volatile("rdcycleh %0" : "=r"(hi1));
-  } while (hi0 != hi1);
-  return ((uint64_t)hi0 << 32) | (uint64_t)lo;
-}
-
-static inline uint64_t read_csr_instret(void) {
-  uint32_t hi0, lo, hi1;
-  do {
-    __asm__ volatile("rdinstreth %0" : "=r"(hi0));
-    __asm__ volatile("rdinstret  %0" : "=r"(lo));
-    __asm__ volatile("rdinstreth %0" : "=r"(hi1));
-  } while (hi0 != hi1);
-  return ((uint64_t)hi0 << 32) | (uint64_t)lo;
-}
-
-static inline uint64_t read_csr_time(void) {
-  uint32_t hi0, lo, hi1;
-  do {
-    __asm__ volatile("rdtimeh %0" : "=r"(hi0));
-    __asm__ volatile("rdtime  %0" : "=r"(lo));
-    __asm__ volatile("rdtimeh %0" : "=r"(hi1));
-  } while (hi0 != hi1);
-  return ((uint64_t)hi0 << 32) | (uint64_t)lo;
-}
-
 /* Measure over an edge-aligned CLINT time CSR window for sub-10-cycle accuracy */
 static void measure_window(uint32_t window_us, int mode, freq_sample_t *out) {
   uint32_t start_lo;
@@ -176,11 +77,11 @@ static void measure_window(uint32_t window_us, int mode, freq_sample_t *out) {
   /* Align start immediately after a 1 MHz time tick transition */
   __asm__ volatile("rdtime %0" : "=r"(start_lo));
   do {
-    t0 = read_csr_time();
+    t0 = bsp_read_time_csr();
   } while ((uint32_t)t0 == start_lo);
 
-  c0 = read_csr_cycle();
-  i0 = read_csr_instret();
+  c0 = bsp_read_cycle();
+  i0 = bsp_read_instret();
 
   target = t0 + (uint64_t)window_us;
 
@@ -197,16 +98,16 @@ static void measure_window(uint32_t window_us, int mode, freq_sample_t *out) {
           acc ^= 0xA5A55A5AU;
         }
       }
-      t1 = read_csr_time();
+      t1 = bsp_read_time_csr();
     } while (t1 < coarse_target);
   }
 
   do {
-    t1 = read_csr_time();
+    t1 = bsp_read_time_csr();
   } while (t1 < target);
 
-  c1 = read_csr_cycle();
-  i1 = read_csr_instret();
+  c1 = bsp_read_cycle();
+  i1 = bsp_read_instret();
 
   g_bench_sink = acc;
 
@@ -236,8 +137,8 @@ static void measure_vga_vblank_ref(uint32_t frames, uint64_t *out_hz,
   while (!bsp_vblank())
     ;
 
-  uint64_t t0 = read_csr_time();
-  uint64_t c0 = read_csr_cycle();
+  uint64_t t0 = bsp_read_time_csr();
+  uint64_t c0 = bsp_read_cycle();
 
   for (uint32_t f = 0; f < frames; f++) {
     while (bsp_vblank())
@@ -246,8 +147,8 @@ static void measure_vga_vblank_ref(uint32_t frames, uint64_t *out_hz,
       ;
   }
 
-  uint64_t c1 = read_csr_cycle();
-  uint64_t t1 = read_csr_time();
+  uint64_t c1 = bsp_read_cycle();
+  uint64_t t1 = bsp_read_time_csr();
 
   uint64_t dc = c1 - c0;
   uint64_t dt = t1 - t0;
@@ -260,66 +161,16 @@ static void measure_vga_vblank_ref(uint32_t frames, uint64_t *out_hz,
 }
 #endif
 
-/* String & number formatting helpers */
-static void u64_to_commas(uint64_t v, char *out) {
-  char rev[32];
-  int n = 0;
-  int digits = 0;
-
-  if (v == 0ULL) {
-    out[0] = '0';
-    out[1] = '\0';
-    return;
-  }
-  while (v > 0ULL) {
-    if (digits > 0 && (digits % 3) == 0) {
-      rev[n++] = ',';
-    }
-    rev[n++] = (char)('0' + (v % 10ULL));
-    v /= 10ULL;
-    digits++;
-  }
-  for (int i = 0; i < n; i++) {
-    out[i] = rev[n - 1 - i];
-  }
-  out[n] = '\0';
-}
-
-static void u64_to_dec_raw(uint64_t v, char *out) {
-  char rev[24];
-  int n = 0;
-  if (v == 0ULL) {
-    out[0] = '0';
-    out[1] = '\0';
-    return;
-  }
-  while (v > 0ULL) {
-    rev[n++] = (char)('0' + (v % 10ULL));
-    v /= 10ULL;
-  }
-  for (int i = 0; i < n; i++) {
-    out[i] = rev[n - 1 - i];
-  }
-  out[n] = '\0';
-}
-
-static void u32_to_dec(uint32_t v, char *out) { u64_to_dec_raw((uint64_t)v, out); }
-
+/* Number formatting helpers */
 static void format_milli(uint64_t milli, char *out) {
   uint32_t whole = (uint32_t)(milli / 1000ULL);
   uint32_t frac = (uint32_t)(milli % 1000ULL);
-  char wbuf[16];
-  u32_to_dec(whole, wbuf);
-  int i = 0;
-  while (wbuf[i]) {
-    out[i] = wbuf[i];
-    i++;
-  }
-  out[i++] = '.';
-  out[i++] = (char)('0' + (frac / 100U));
-  out[i++] = (char)('0' + ((frac / 10U) % 10U));
-  out[i++] = (char)('0' + (frac % 10U));
-  out[i] = '\0';
+  char *p = fmt_append_u32(out, whole);
+  *p++ = '.';
+  *p++ = (char)('0' + (frac / 100U));
+  *p++ = (char)('0' + ((frac / 10U) % 10U));
+  *p++ = (char)('0' + (frac % 10U));
+  *p = '\0';
 }
 
 static void format_mega(uint64_t hz_or_ips, char *out) {
@@ -328,163 +179,92 @@ static void format_mega(uint64_t hz_or_ips, char *out) {
   format_milli(milli, out);
 }
 
-/* VGA drawing primitives */
-static void fill_rect(int page, int x, int y, int w, int h, uint16_t color) {
-  volatile uint16_t *vram = bsp_vram_page(page);
-  if (x < 0) {
-    w += x;
-    x = 0;
-  }
-  if (y < 0) {
-    h += y;
-    y = 0;
-  }
-  if (x + w > SCREEN_WIDTH)
-    w = SCREEN_WIDTH - x;
-  if (y + h > SCREEN_HEIGHT)
-    h = SCREEN_HEIGHT - y;
-  if (w <= 0 || h <= 0)
-    return;
-
-  for (int dy = 0; dy < h; dy++) {
-    uint32_t row = (uint32_t)(y + dy) * SCREEN_WIDTH + (uint32_t)x;
-    for (int dx = 0; dx < w; dx++) {
-      vram[row + (uint32_t)dx] = color;
-    }
-  }
-}
-
-static void draw_rect_outline(int page, int x, int y, int w, int h,
-                              uint16_t color) {
-  fill_rect(page, x, y, w, 1, color);
-  fill_rect(page, x, y + h - 1, w, 1, color);
-  fill_rect(page, x, y, 1, h, color);
-  fill_rect(page, x + w - 1, y, 1, h, color);
-}
-
-static void draw_char_scaled(int page, int x, int y, char c, uint16_t fg,
-                             int scale) {
-  if (c >= 'a' && c <= 'z')
-    c = (char)(c - 'a' + 'A');
-  if (c < 32 || c > 95)
-    c = ' ';
-  const uint8_t *glyph = font5x7[(int)c - 32];
-  volatile uint16_t *vram = bsp_vram_page(page);
-
-  for (int col = 0; col < 5; col++) {
-    uint8_t bits = glyph[col];
-    for (int row = 0; row < 7; row++) {
-      if (!(bits & (1U << row)))
-        continue;
-      int px0 = x + col * scale;
-      int py0 = y + row * scale;
-      for (int sy = 0; sy < scale; sy++) {
-        int py = py0 + sy;
-        if (py < 0 || py >= SCREEN_HEIGHT)
-          continue;
-        uint32_t base = (uint32_t)py * SCREEN_WIDTH;
-        for (int sx = 0; sx < scale; sx++) {
-          int px = px0 + sx;
-          if (px >= 0 && px < SCREEN_WIDTH) {
-            vram[base + (uint32_t)px] = fg;
-          }
-        }
-      }
-    }
-  }
-}
-
-static void draw_str(int page, int x, int y, const char *s, uint16_t fg,
-                     int scale) {
-  int step = 6 * scale;
-  while (*s) {
-    draw_char_scaled(page, x, y, *s++, fg, scale);
-    x += step;
-  }
-}
-
 static void render_frame(int page, const freq_sample_t *s,
                          const freq_stats_t *st, int mode, int win_idx) {
   char buf[32];
 
-  fill_rect(page, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, C_BG);
+  gfx_fill_rect(page, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, C_BG);
 
   /* Header */
-  fill_rect(page, 0, 0, SCREEN_WIDTH, 18, C_HDR);
-  draw_str(page, 8, 5, "RV32IM CLOCK + IPS FREQUENCY METER", C_WHITE, 1);
+  gfx_fill_rect(page, 0, 0, SCREEN_WIDTH, 18, C_HDR);
+  gfx_draw_str_5x7(page, 8, 5, "RV32IM CLOCK + IPS FREQUENCY METER", C_WHITE,
+                   1);
 
   /* Panel 1: CPU Clock Frequency */
-  fill_rect(page, 10, 22, 300, 48, C_PANEL);
-  draw_rect_outline(page, 10, 22, 300, 48, C_CYAN);
-  draw_str(page, 18, 27, "CPU CLOCK FREQUENCY (MCYCLE / TIME)", C_CYAN, 1);
+  gfx_fill_rect(page, 10, 22, 300, 48, C_PANEL);
+  gfx_draw_rect(page, 10, 22, 300, 48, C_CYAN);
+  gfx_draw_str_5x7(page, 18, 27, "CPU CLOCK FREQUENCY (MCYCLE / TIME)", C_CYAN,
+                   1);
 
   format_mega(s->clk_hz, buf);
-  draw_str(page, 18, 38, buf, C_GREEN, 2);
-  draw_str(page, 134, 44, "MHZ", C_GRAY, 1);
+  gfx_draw_str_5x7(page, 18, 38, buf, C_GREEN, 2);
+  gfx_draw_str_5x7(page, 134, 44, "MHZ", C_GRAY, 1);
 
-  u64_to_commas(s->clk_hz, buf);
-  draw_str(page, 174, 44, buf, C_WHITE, 1);
-  draw_str(page, 274, 44, "HZ", C_GRAY, 1);
+  fmt_append_u64_commas(buf, s->clk_hz);
+  gfx_draw_str_5x7(page, 174, 44, buf, C_WHITE, 1);
+  gfx_draw_str_5x7(page, 274, 44, "HZ", C_GRAY, 1);
 
   /* Panel 2: Instructions Retired Frequency */
-  fill_rect(page, 10, 75, 300, 48, C_PANEL);
-  draw_rect_outline(page, 10, 75, 300, 48, C_AMBER);
-  draw_str(page, 18, 80, "INSTRUCTIONS RETIRED (INSTRET / TIME)", C_AMBER, 1);
+  gfx_fill_rect(page, 10, 75, 300, 48, C_PANEL);
+  gfx_draw_rect(page, 10, 75, 300, 48, C_AMBER);
+  gfx_draw_str_5x7(page, 18, 80, "INSTRUCTIONS RETIRED (INSTRET / TIME)",
+                   C_AMBER, 1);
 
   format_mega(s->ips, buf);
-  draw_str(page, 18, 91, buf, C_AMBER, 2);
-  draw_str(page, 134, 97, "MIPS", C_GRAY, 1);
+  gfx_draw_str_5x7(page, 18, 91, buf, C_AMBER, 2);
+  gfx_draw_str_5x7(page, 134, 97, "MIPS", C_GRAY, 1);
 
-  u64_to_commas(s->ips, buf);
-  draw_str(page, 174, 97, buf, C_WHITE, 1);
-  draw_str(page, 274, 97, "IPS", C_GRAY, 1);
+  fmt_append_u64_commas(buf, s->ips);
+  gfx_draw_str_5x7(page, 174, 97, buf, C_WHITE, 1);
+  gfx_draw_str_5x7(page, 274, 97, "IPS", C_GRAY, 1);
 
   /* Panel 3: IPC, CPI, Gate, Mode, Min/Max */
-  fill_rect(page, 10, 128, 300, 52, C_PANEL);
-  draw_rect_outline(page, 10, 128, 300, 52, C_BORDER);
+  gfx_fill_rect(page, 10, 128, 300, 52, C_PANEL);
+  gfx_draw_rect(page, 10, 128, 300, 52, C_BORDER);
 
-  draw_str(page, 18, 134, "IPC:", C_GRAY, 1);
+  gfx_draw_str_5x7(page, 18, 134, "IPC:", C_GRAY, 1);
   format_milli(s->ipc_x1000, buf);
-  draw_str(page, 46, 134, buf, C_CYAN, 1);
+  gfx_draw_str_5x7(page, 46, 134, buf, C_CYAN, 1);
 
-  draw_str(page, 94, 134, "CPI:", C_GRAY, 1);
+  gfx_draw_str_5x7(page, 94, 134, "CPI:", C_GRAY, 1);
   format_milli(s->cpi_x1000, buf);
-  draw_str(page, 122, 134, buf, C_WHITE, 1);
+  gfx_draw_str_5x7(page, 122, 134, buf, C_WHITE, 1);
 
-  draw_str(page, 170, 134, "MODE:", C_GRAY, 1);
-  draw_str(page, 204, 134, (mode == MODE_BENCH) ? "BENCH" : "POLL", C_GREEN,
-           1);
+  gfx_draw_str_5x7(page, 170, 134, "MODE:", C_GRAY, 1);
+  gfx_draw_str_5x7(page, 204, 134, (mode == MODE_BENCH) ? "BENCH" : "POLL",
+                   C_GREEN, 1);
 
-  draw_str(page, 250, 134, "WIN:", C_GRAY, 1);
-  draw_str(page, 274, 134, k_gate_labels[win_idx], C_WHITE, 1);
+  gfx_draw_str_5x7(page, 250, 134, "WIN:", C_GRAY, 1);
+  gfx_draw_str_5x7(page, 274, 134, k_gate_labels[win_idx], C_WHITE, 1);
 
-  draw_str(page, 18, 146, "CLK MIN/MAX:", C_GRAY, 1);
+  gfx_draw_str_5x7(page, 18, 146, "CLK MIN/MAX:", C_GRAY, 1);
   format_mega(st->min_hz, buf);
-  draw_str(page, 96, 146, buf, C_WHITE, 1);
-  draw_str(page, 152, 146, "/", C_GRAY, 1);
+  gfx_draw_str_5x7(page, 96, 146, buf, C_WHITE, 1);
+  gfx_draw_str_5x7(page, 152, 146, "/", C_GRAY, 1);
   format_mega(st->max_hz, buf);
-  draw_str(page, 162, 146, buf, C_WHITE, 1);
-  draw_str(page, 220, 146, "N=", C_GRAY, 1);
-  u32_to_dec(st->samples, buf);
-  draw_str(page, 234, 146, buf, C_CYAN, 1);
+  gfx_draw_str_5x7(page, 162, 146, buf, C_WHITE, 1);
+  gfx_draw_str_5x7(page, 220, 146, "N=", C_GRAY, 1);
+  fmt_append_u32(buf, st->samples);
+  gfx_draw_str_5x7(page, 234, 146, buf, C_CYAN, 1);
 
   if (st->has_vga_ref) {
-    draw_str(page, 18, 160, "VGA-REF(60F):", C_MAGENTA, 1);
-    u64_to_commas(st->vga_hz, buf);
-    draw_str(page, 102, 160, buf, C_WHITE, 1);
-    draw_str(page, 204, 160, "HZ", C_GRAY, 1);
+    gfx_draw_str_5x7(page, 18, 160, "VGA-REF(60F):", C_MAGENTA, 1);
+    fmt_append_u64_commas(buf, st->vga_hz);
+    gfx_draw_str_5x7(page, 102, 160, buf, C_WHITE, 1);
+    gfx_draw_str_5x7(page, 204, 160, "HZ", C_GRAY, 1);
   } else {
-    draw_str(page, 18, 160, "GATE US:", C_GRAY, 1);
-    u64_to_commas(s->dt_us, buf);
-    draw_str(page, 72, 160, buf, C_WHITE, 1);
-    draw_str(page, 154, 160, "CYC:", C_GRAY, 1);
-    u64_to_commas(s->d_cycles, buf);
-    draw_str(page, 182, 160, buf, C_WHITE, 1);
+    gfx_draw_str_5x7(page, 18, 160, "GATE US:", C_GRAY, 1);
+    fmt_append_u64_commas(buf, s->dt_us);
+    gfx_draw_str_5x7(page, 72, 160, buf, C_WHITE, 1);
+    gfx_draw_str_5x7(page, 154, 160, "CYC:", C_GRAY, 1);
+    fmt_append_u64_commas(buf, s->d_cycles);
+    gfx_draw_str_5x7(page, 182, 160, buf, C_WHITE, 1);
   }
 
   /* Footer */
-  draw_str(page, 8, 186, "[M] MODE [W] GATE [V] VGA-REF [R] RST [Q] EXIT",
-           C_GRAY, 1);
+  gfx_draw_str_5x7(page, 8, 186,
+                   "[M] MODE [W] GATE [V] VGA-REF [R] RST [Q] EXIT", C_GRAY,
+                   1);
 }
 
 static void print_sample_uart(uint32_t seq, const freq_sample_t *s, int mode,
@@ -492,19 +272,19 @@ static void print_sample_uart(uint32_t seq, const freq_sample_t *s, int mode,
   char buf[32];
 
   bsp_puts(is_probe ? "[PROBE] #" : "[FREQ]  #");
-  u32_to_dec(seq, buf);
+  fmt_append_u32(buf, seq);
   bsp_puts(buf);
   bsp_puts((mode == MODE_BENCH) ? " [BENCH] dt=" : " [POLL]  dt=");
-  u64_to_dec_raw(s->dt_us, buf);
+  fmt_append_u64(buf, s->dt_us);
   bsp_puts(buf);
   bsp_puts(" us | CLK=");
-  u64_to_commas(s->clk_hz, buf);
+  fmt_append_u64_commas(buf, s->clk_hz);
   bsp_puts(buf);
   bsp_puts(" Hz (");
   format_mega(s->clk_hz, buf);
   bsp_puts(buf);
   bsp_puts(" MHz) | RET=");
-  u64_to_commas(s->ips, buf);
+  fmt_append_u64_commas(buf, s->ips);
   bsp_puts(buf);
   bsp_puts(" IPS (");
   format_mega(s->ips, buf);
@@ -556,11 +336,11 @@ int main(void) {
 
   /* Verify MMIO mtime vs rdtime CSR coherence */
   uint64_t mmio_t = bsp_time_us();
-  uint64_t csr_t = read_csr_time();
+  uint64_t csr_t = bsp_read_time_csr();
   uint64_t delta = (csr_t >= mmio_t) ? (csr_t - mmio_t) : (mmio_t - csr_t);
   char dbuf[24];
   bsp_puts("[CHECK] mtime MMIO vs rdtime CSR delta=");
-  u64_to_dec_raw(delta, dbuf);
+  fmt_append_u64(dbuf, delta);
   bsp_puts(dbuf);
   bsp_puts(" us\n");
 
@@ -601,9 +381,9 @@ int main(void) {
         stats.vga_hz = vga_hz;
         stats.vga_dt_us = vga_dt;
         stats.has_vga_ref = 1;
-        u64_to_commas(vga_cyc, b1);
-        u64_to_dec_raw(vga_dt, b2);
-        u64_to_commas(vga_hz, b3);
+        fmt_append_u64_commas(b1, vga_cyc);
+        fmt_append_u64(b2, vga_dt);
+        fmt_append_u64_commas(b3, vga_hz);
         bsp_puts("[VGA-REF] 60 frames: cycles=");
         bsp_puts(b1);
         bsp_puts(" | clint_dt=");

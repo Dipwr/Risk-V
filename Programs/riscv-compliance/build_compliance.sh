@@ -168,7 +168,7 @@ compile_suite "rv32mi" "SUITE_MI" "${RV32MI_TESTS[@]}"
 	echo "#endif /* RISCV_COMPLIANCE_TEST_TABLE_H */"
 } >> "$TABLE_HEADER"
 
-CFLAGS=(-march="${TARGET_MARCH}" -mabi=ilp32 -O2 -ffreestanding "-D${TARGET_MACRO}" -Ibsp/include -I"$OUT_DIR")
+CFLAGS=(-march="${TARGET_MARCH}" -mabi=ilp32 -O2 -ffunction-sections -fdata-sections -ffreestanding "-D${TARGET_MACRO}" -Ibsp/include -Ilib/include -I"$OUT_DIR")
 
 echo "[CC] $SCRIPT_DIR/main.c"
 "${PREFIX}gcc" -c "${CFLAGS[@]}" "$SCRIPT_DIR/main.c" -o "$OUT_DIR/main.o"
@@ -176,12 +176,18 @@ echo "[CC] $SCRIPT_DIR/main.c"
 echo "[CC] $BSP_DIR/hal.c"
 "${PREFIX}gcc" -c "${CFLAGS[@]}" "$BSP_DIR/hal.c" -o "$OUT_DIR/hal.o"
 
+for lib_src in lib/gfx.c lib/font5x7.c lib/fmt.c; do
+	echo "[CC] $lib_src"
+	"${PREFIX}gcc" -c "${CFLAGS[@]}" "$lib_src" -o "$OUT_DIR/$(basename "${lib_src%.c}").o"
+done
+
 echo "[AS] $BSP_DIR/boot.s"
 "${PREFIX}as" -march="${TARGET_MARCH}" -mabi=ilp32 "$BSP_DIR/boot.s" -o "$OUT_DIR/boot.o"
 
 echo "[LD] $OUT_DIR/program.elf"
 "${PREFIX}gcc" -march="${TARGET_MARCH}" -mabi=ilp32 -T "$BSP_DIR/linker.ld" -nostdlib -nostartfiles -Wl,-m,elf32lriscv \
 	"$OUT_DIR/boot.o" "$OUT_DIR/main.o" "$OUT_DIR/hal.o" \
+	"$OUT_DIR/gfx.o" "$OUT_DIR/font5x7.o" "$OUT_DIR/fmt.o" \
 	"${TEST_OBJS[@]}" \
 	-lgcc -Wl,--gc-sections -o "$OUT_DIR/program.elf"
 
