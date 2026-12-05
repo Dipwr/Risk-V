@@ -363,7 +363,7 @@ static void execute_line(char *line) {
   if (k_strcmp(cmd, "help") == 0) {
     k_printf("Built-ins: ls cd pwd cat echo touch mkdir rm cp mv\n");
     k_printf("  hexdump stat df free uptime clear edit rx reboot\n");
-    k_printf("Apps (/bin): hello wc grep sysinfo crash gol\n");
+    k_printf("Apps (/bin): hello wc grep sysinfo crash gol cc\n");
     k_printf("Redirection: cmd > file | cmd >> file\n");
   } else if (k_strcmp(cmd, "ls") == 0) {
     cmd_ls(argc > 1 ? argv[1] : ".");
