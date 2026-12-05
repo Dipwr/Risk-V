@@ -85,7 +85,7 @@ else
 	LDLIBS := $(SDL_LIBS) -lutil -lpthread
 endif
 
-.PHONY: all strict run run-pin lint pgo-gen pgo-use clean pgo-clean
+.PHONY: all strict run run-pin lint pgo pgo-gen pgo-use clean pgo-clean
 
 all: boot.mem obj_dir/$(MOD)
 
@@ -105,7 +105,7 @@ boot.mem: $(BOOT_SRCS) $(BOOT_LD) gen_boot_mem.py
 	$(PYTHON) gen_boot_mem.py boot.bin $@
 	rm -f boot.elf boot.bin
 
-obj_dir/$(MOD).mk: sim_main.cpp $(SV_SRCS)
+obj_dir/$(MOD).mk: sim_main.cpp Makefile $(SV_SRCS)
 	verilator $(VFLAGS) --cc --exe --top-module $(TOP) \
 		$(SV_SRCS) sim_main.cpp \
 		-CFLAGS "$(SDL_CFLAGS) $(CXXOPT)" \
@@ -125,6 +125,22 @@ lint:
 	verilator --lint-only --top-module rv32_core $(CORE_ONLY_SV)
 	verilator --lint-only --top-module soc_top $(SOC_ONLY_SV)
 	verilator --lint-only --top-module $(TOP) $(SV_SRCS)
+
+pgo:
+	$(MAKE) pgo-gen
+	@echo "[PGO] Training in Fast mode (20M cycles) and Pin mode (2M cycles)..."
+	@if [ -f ../../../Programs/out/multi_cycle/profiler_workload/program.bin ]; then \
+		$(PYTHON) -c 'import subprocess, time, os, struct, tempfile; \
+		link = os.path.join(tempfile.gettempdir(), f"sim_pgo_uart_{os.getpid()}"); \
+		p = subprocess.Popen(["./obj_dir/$(MOD)", "--headless", "--no-stdout", "--load", "../../../Programs/out/multi_cycle/profiler_workload/program.bin", "--uart-link", link, "--max-cycles", "20000000"]); \
+		[time.sleep(0.01) for _ in range(200) if not os.path.exists(link)]; \
+		open(link, "wb", buffering=0).write(b"RVGO" + struct.pack("<I", 0x2000)) if os.path.exists(link) else None; \
+		p.wait()'; \
+	else \
+		./obj_dir/$(MOD) --headless --no-stdout --max-cycles 20000000; \
+	fi
+	./obj_dir/$(MOD) --headless --no-stdout --vga-mode pin --max-cycles 2000000
+	$(MAKE) pgo-use
 
 pgo-gen:
 	@echo "[PGO] Step 1: Building with Profile Generation..."

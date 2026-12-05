@@ -62,9 +62,11 @@ constexpr int VGA_V_ACTIVE = 800;
 
 constexpr uint64_t CLKS_PER_BIT = CPU_CLK_FREQ / UART_BAUD;
 
-// Exact integer picosecond half-periods for Pin-Accurate clock scheduling
+// Exact integer picosecond periods for Pin-Accurate clock scheduling
 constexpr uint64_t CPU_HALF_PS = 1000000000000ULL / (2ULL * CPU_CLK_FREQ);
 constexpr uint64_t VGA_HALF_PS = 5991ULL; // ~83.458 MHz (11982 ps period)
+constexpr uint64_t CPU_PERIOD_PS = 1000000000000ULL / CPU_CLK_FREQ;
+constexpr uint64_t VGA_PERIOD_PS = 2ULL * VGA_HALF_PS;
 
 enum class VgaMode { Fast = 0, Pin = 1 };
 
@@ -212,29 +214,40 @@ void render_text_batched(SDL_Renderer *renderer, const std::string &text, int x,
 }
 
 // ============================================================================
-// SHARED SIMULATION STATE
+// SHARED SIMULATION STATE (CACHE-LINE ISOLATED TO PREVENT FALSE SHARING)
 // ============================================================================
-std::atomic<bool> g_sim_running{true};
-std::atomic<bool> g_reset_requested{false};
-std::atomic<int> g_vga_mode{static_cast<int>(VgaMode::Fast)};
-std::atomic<uint64_t> g_cpu_cycles{0};
-std::atomic<uint64_t> g_vga_frames{0};
-std::atomic<double> g_last_mhz{0.0};
+alignas(64) std::atomic<bool> g_sim_running{true};
+alignas(64) std::atomic<bool> g_reset_requested{false};
+alignas(64) std::atomic<int> g_vga_mode{static_cast<int>(VgaMode::Fast)};
+alignas(64) std::atomic<uint64_t> g_cpu_cycles{0};
+alignas(64) std::atomic<uint64_t> g_vga_frames{0};
+alignas(64) std::atomic<double> g_last_mhz{0.0};
 
-// Shared ARGB8888 framebuffer (written by worker/snapshot, read by SDL2 thread)
-std::mutex g_fb_mutex;
-uint32_t g_front_fb[FB_PIXELS] = {0};
-std::atomic<bool> g_fb_dirty{true};
-std::atomic<bool> g_fast_snapshot_req{false};
+// Shared RGB565 framebuffer (written by worker/snapshot, converted in SDL2 thread)
+alignas(64) std::mutex g_fb_mutex;
+alignas(64) uint16_t g_front_fb565[FB_PIXELS] = {0};
+alignas(64) std::atomic<bool> g_fb_dirty{true};
+alignas(64) std::atomic<bool> g_fast_snapshot_req{false};
 
 // Host -> FPGA UART input queue (fed by PTY + SDL2 keyboard/paste)
-std::mutex g_rx_mutex;
+alignas(64) std::mutex g_rx_mutex;
 std::queue<uint8_t> g_host_to_fpga_q;
-std::atomic<size_t> g_rx_queue_size{0};
+alignas(64) std::atomic<size_t> g_rx_queue_size{0};
 
 void enqueue_uart_rx_byte(uint8_t b) {
 	std::lock_guard<std::mutex> lock(g_rx_mutex);
 	g_host_to_fpga_q.push(b);
+	g_rx_queue_size.store(g_host_to_fpga_q.size(), std::memory_order_relaxed);
+}
+
+void enqueue_uart_rx_bytes(const uint8_t *data, size_t len) {
+	if (len == 0) {
+		return;
+	}
+	std::lock_guard<std::mutex> lock(g_rx_mutex);
+	for (size_t i = 0; i < len; ++i) {
+		g_host_to_fpga_q.push(data[i]);
+	}
 	g_rx_queue_size.store(g_host_to_fpga_q.size(), std::memory_order_relaxed);
 }
 
@@ -300,7 +313,7 @@ void init_rgb565_lut() {
 	}
 }
 
-void write_ppm_file(const std::string &path, const uint32_t *fb) {
+void write_ppm_file(const std::string &path, const uint16_t *fb565) {
 	std::ofstream out(path, std::ios::binary | std::ios::trunc);
 	if (!out) {
 		std::cerr << "[SIM] Failed to open PPM output: " << path << "\n";
@@ -309,7 +322,7 @@ void write_ppm_file(const std::string &path, const uint32_t *fb) {
 	out << "P6\n" << FB_WIDTH << " " << FB_HEIGHT << "\n255\n";
 	std::vector<uint8_t> rgb(FB_PIXELS * 3);
 	for (int i = 0; i < FB_PIXELS; ++i) {
-		uint32_t p = fb[i];
+		uint32_t p = g_rgb565_to_vga_lut[fb565[i]];
 		rgb[i * 3 + 0] = static_cast<uint8_t>((p >> 16) & 0xFFU);
 		rgb[i * 3 + 1] = static_cast<uint8_t>((p >> 8) & 0xFFU);
 		rgb[i * 3 + 2] = static_cast<uint8_t>(p & 0xFFU);
@@ -382,9 +395,7 @@ public:
 		for (;;) {
 			ssize_t n = read(master_fd_, buf, sizeof(buf));
 			if (n > 0) {
-				for (ssize_t i = 0; i < n; ++i) {
-					enqueue_uart_rx_byte(buf[i]);
-				}
+				enqueue_uart_rx_bytes(buf, static_cast<size_t>(n));
 			} else {
 				break;
 			}
@@ -567,45 +578,48 @@ public:
 		hx_ = 0;
 		vy_ = 0;
 		in_frame_ = false;
-		std::fill(std::begin(back_fb_), std::end(back_fb_), 0xFF000000U);
+		vy_active_sample_ = false;
+		row_ptr_ = nullptr;
+		std::fill(std::begin(back_fb_), std::end(back_fb_), 0);
 	}
 
 	void on_vga_posedge(uint8_t hs, uint8_t vs, uint8_t r5, uint8_t g6,
 	                    uint8_t b5) {
-		// VSync falling edge marks start of vertical back porch (line 804 -> vy=0)
-		if (prev_vs_ == 1 && vs == 0) {
-			vy_ = 0;
-			in_frame_ = true;
-		}
-
-		// VSync rising edge marks end of active frame -> commit back buffer
-		if (prev_vs_ == 0 && vs == 1 && in_frame_) {
-			{
-				std::lock_guard<std::mutex> lock(g_fb_mutex);
-				std::memcpy(g_front_fb, back_fb_, sizeof(g_front_fb));
+		if (VL_UNLIKELY(vs != prev_vs_)) {
+			// VSync falling edge marks start of vertical back porch (line 804 -> vy=0)
+			if (prev_vs_ == 1 && vs == 0) {
+				vy_ = 0;
+				in_frame_ = true;
+				update_scanline_ptr();
 			}
-			g_fb_dirty.store(true, std::memory_order_release);
-			g_vga_frames.fetch_add(1, std::memory_order_relaxed);
+
+			// VSync rising edge marks end of active frame -> commit back buffer
+			if (prev_vs_ == 0 && vs == 1 && in_frame_) {
+				{
+					std::lock_guard<std::mutex> lock(g_fb_mutex);
+					std::memcpy(g_front_fb565, back_fb_, sizeof(g_front_fb565));
+				}
+				g_fb_dirty.store(true, std::memory_order_release);
+				g_vga_frames.fetch_add(1, std::memory_order_relaxed);
+			}
 		}
 
 		// HSync rising edge marks start of horizontal back porch (h_count=1480)
-		if (prev_hs_ == 0 && hs == 1) {
+		if (VL_UNLIKELY(prev_hs_ == 0 && hs == 1)) {
 			hx_ = 0;
 			if (in_frame_) {
 				vy_++;
+				update_scanline_ptr();
 			}
 		} else {
 			hx_++;
 		}
 
-		if (in_frame_ && hx_ >= VGA_H_BP && hx_ < (VGA_H_BP + VGA_H_ACTIVE) &&
-		    vy_ >= VGA_V_BP && vy_ < (VGA_V_BP + VGA_V_ACTIVE)) {
-			int ax = hx_ - VGA_H_BP;
-			int ay = vy_ - VGA_V_BP;
-			if (((ax & 3) == 0) && ((ay & 3) == 0)) {
-				int fx = ax >> 2;
-				int fy = ay >> 2;
-				back_fb_[fy * FB_WIDTH + fx] = rgb565_to_argb8888(r5, g6, b5);
+		if (vy_active_sample_) {
+			unsigned ax = static_cast<unsigned>(hx_ - VGA_H_BP);
+			if (ax < static_cast<unsigned>(VGA_H_ACTIVE) && ((hx_ & 3) == 0)) {
+				row_ptr_[ax >> 2] =
+					static_cast<uint16_t>((r5 << 11) | (g6 << 5) | b5);
 			}
 		}
 
@@ -614,12 +628,27 @@ public:
 	}
 
 private:
+	inline void update_scanline_ptr() {
+		if (in_frame_ && vy_ >= VGA_V_BP && vy_ < (VGA_V_BP + VGA_V_ACTIVE)) {
+			int ay = vy_ - VGA_V_BP;
+			if ((ay & 3) == 0) {
+				vy_active_sample_ = true;
+				row_ptr_ = &back_fb_[(ay >> 2) * FB_WIDTH];
+				return;
+			}
+		}
+		vy_active_sample_ = false;
+		row_ptr_ = nullptr;
+	}
+
 	uint8_t prev_hs_ = 1;
 	uint8_t prev_vs_ = 0;
 	int hx_ = 0;
 	int vy_ = 0;
 	bool in_frame_ = false;
-	uint32_t back_fb_[FB_PIXELS] = {0};
+	bool vy_active_sample_ = false;
+	uint16_t *row_ptr_ = nullptr;
+	uint16_t back_fb_[FB_PIXELS] = {0};
 };
 
 // ============================================================================
@@ -744,16 +773,10 @@ void snapshot_fast_vram(Varty_a7_top *top) {
 	const auto &vram = root->arty_a7_top__DOT__u_soc_top__DOT__u_vram__DOT__mem;
 	size_t base_word = static_cast<size_t>(page) * 32768U;
 
-	uint32_t local_fb[FB_PIXELS];
-	for (int i = 0; i < FB_PIXELS; i += 2) {
-		uint32_t word = vram[base_word + static_cast<size_t>(i >> 1)];
-		local_fb[i] = g_rgb565_to_vga_lut[word & 0xFFFFU];
-		local_fb[i + 1] = g_rgb565_to_vga_lut[(word >> 16) & 0xFFFFU];
-	}
-
 	{
 		std::lock_guard<std::mutex> lock(g_fb_mutex);
-		std::memcpy(g_front_fb, local_fb, sizeof(g_front_fb));
+		std::memcpy(g_front_fb565, &vram[base_word],
+		            FB_PIXELS * sizeof(uint16_t));
 	}
 	g_fb_dirty.store(true, std::memory_order_release);
 }
@@ -797,51 +820,72 @@ void cpu_simulation_worker(int argc, char **argv, const SimConfig &cfg,
 	uint64_t fast_frame_cyc = 0;
 	bool fast_in_vblank = false;
 
-	// Pin-mode integer picosecond scheduler
-	uint64_t sim_time_ps = 0;
-	uint64_t next_cpu_edge_ps = CPU_HALF_PS;
-	uint64_t next_vga_edge_ps = VGA_HALF_PS;
+	// Pin-mode integer picosecond rising-edge scheduler
+	uint64_t next_cpu_rise_ps = CPU_PERIOD_PS;
+	uint64_t next_vga_rise_ps = VGA_PERIOD_PS;
 	uint8_t clk_cpu_val = 0;
 	uint8_t clk_vga_val = 0;
+	VgaMode prev_mode = static_cast<VgaMode>(g_vga_mode.load(std::memory_order_relaxed));
 
 	uint64_t cycle_counter = 0;
 	uint64_t prev_cycles = 0;
 	auto last_time = std::chrono::steady_clock::now();
 
 	while (g_sim_running.load(std::memory_order_relaxed)) {
-		if (g_reset_requested.exchange(false, std::memory_order_relaxed)) {
+		if (VL_UNLIKELY(g_reset_requested.exchange(false, std::memory_order_relaxed))) {
 			do_board_reset(top.get(), uart, vga_mon);
 			fast_frame_cyc = 0;
 			fast_in_vblank = false;
 			clk_cpu_val = 0;
 			clk_vga_val = 0;
-			next_cpu_edge_ps = sim_time_ps + CPU_HALF_PS;
-			next_vga_edge_ps = sim_time_ps + VGA_HALF_PS;
+			next_cpu_rise_ps = CPU_PERIOD_PS;
+			next_vga_rise_ps = VGA_PERIOD_PS;
 		}
 
 		VgaMode mode = static_cast<VgaMode>(g_vga_mode.load(std::memory_order_relaxed));
+		if (VL_UNLIKELY(mode != prev_mode)) {
+			if (clk_cpu_val || clk_vga_val) {
+				root->arty_a7_top__DOT__u_clk_wiz_cpu__DOT__sim_clk_cpu = 0;
+				root->arty_a7_top__DOT__u_clk_wiz_vga__DOT__sim_clk_vga = 0;
+				top->eval_step();
+				clk_cpu_val = 0;
+				clk_vga_val = 0;
+			}
+			next_cpu_rise_ps = CPU_PERIOD_PS;
+			next_vga_rise_ps = VGA_PERIOD_PS;
+			prev_mode = mode;
+		}
 
 		if (mode == VgaMode::Fast) {
 			// Run a batch of CPU cycles at full host speed (CLK100MHZ stays 0 once locked)
-			constexpr uint64_t BATCH = 32768;
-			for (uint64_t i = 0; i < BATCH; ++i) {
-				if (cfg.max_cycles > 0 && cycle_counter >= cfg.max_cycles) {
-					g_sim_running.store(false);
+			uint64_t next_vblank_edge = fast_in_vblank
+				? (FRAME_CPU_CYCLES - fast_frame_cyc)
+				: ((FRAME_CPU_CYCLES - VBLANK_CPU_CYCLES) - fast_frame_cyc);
+			uint64_t batch = std::min<uint64_t>(32768ULL, next_vblank_edge);
+			if (cfg.max_cycles > 0) {
+				uint64_t rem = cfg.max_cycles - cycle_counter;
+				if (rem == 0) {
+					g_sim_running.store(false, std::memory_order_relaxed);
 					break;
 				}
-				if ((i & 4095ULL) == 0) {
-					uart.poll_pty_input();
-				}
+				batch = std::min(batch, rem);
+			}
 
+			uart.poll_pty_input();
+			bool uart_active = uart.is_busy() ||
+			                   (g_rx_queue_size.load(std::memory_order_relaxed) != 0);
+
+			for (uint64_t i = 0; i < batch; ++i) {
 				// Rising edge of clk_cpu
 				root->arty_a7_top__DOT__u_clk_wiz_cpu__DOT__sim_clk_cpu = 1;
 				top->eval_step();
 
 				// Step bit-accurate UART only when active or RX data pending
-				uint8_t tx_pin = top->uart_tx_pin;
-				if (uart.is_busy() || tx_pin == 0 ||
-				    g_rx_queue_size.load(std::memory_order_relaxed) != 0) {
-					top->uart_rx_pin = uart.step_cpu_cycle(tx_pin);
+				uint8_t tx_pin = root->uart_tx_pin;
+				if (VL_UNLIKELY(uart_active || tx_pin == 0)) {
+					root->uart_rx_pin = uart.step_cpu_cycle(tx_pin);
+					uart_active = uart.is_busy() ||
+					              (g_rx_queue_size.load(std::memory_order_relaxed) != 0);
 				}
 
 				// Falling edge of clk_cpu
@@ -849,76 +893,95 @@ void cpu_simulation_worker(int argc, char **argv, const SimConfig &cfg,
 				top->eval_step();
 
 				// When VSync is disabled, immediately propagate page flips into clk_vga
-				if (root->arty_a7_top__DOT__u_soc_top__DOT__vga_no_vsync &&
-				    (root->arty_a7_top__DOT__u_soc_top__DOT__vga_display_page !=
-				     root->arty_a7_top__DOT__u_soc_top__DOT__u_vga_controller__DOT__active_page)) {
+				if (VL_UNLIKELY(
+						root->arty_a7_top__DOT__u_soc_top__DOT__vga_no_vsync &
+						(root->arty_a7_top__DOT__u_soc_top__DOT__vga_display_page ^
+						 root->arty_a7_top__DOT__u_soc_top__DOT__u_vga_controller__DOT__active_page))) {
 					pulse_vga_cycles(top.get(), 4);
 				}
+			}
 
-				cycle_counter++;
-				fast_frame_cyc++;
+			cycle_counter += batch;
+			fast_frame_cyc += batch;
 
-				if (!fast_in_vblank && fast_frame_cyc >= (FRAME_CPU_CYCLES - VBLANK_CPU_CYCLES)) {
-					fast_in_vblank = true;
-					root->arty_a7_top__DOT__u_soc_top__DOT__u_vga_controller__DOT__v_count =
-						VGA_V_ACTIVE;
-					pulse_vga_cycles(top.get(), 4);
-					g_vga_frames.fetch_add(1, std::memory_order_relaxed);
-				} else if (fast_in_vblank && fast_frame_cyc >= FRAME_CPU_CYCLES) {
-					fast_in_vblank = false;
-					fast_frame_cyc = 0;
-					root->arty_a7_top__DOT__u_soc_top__DOT__u_vga_controller__DOT__v_count = 0;
-					pulse_vga_cycles(top.get(), 2);
-				}
+			if (!fast_in_vblank && fast_frame_cyc >= (FRAME_CPU_CYCLES - VBLANK_CPU_CYCLES)) {
+				fast_in_vblank = true;
+				root->arty_a7_top__DOT__u_soc_top__DOT__u_vga_controller__DOT__v_count =
+					VGA_V_ACTIVE;
+				pulse_vga_cycles(top.get(), 4);
+				g_vga_frames.fetch_add(1, std::memory_order_relaxed);
+			} else if (fast_in_vblank && fast_frame_cyc >= FRAME_CPU_CYCLES) {
+				fast_in_vblank = false;
+				fast_frame_cyc = 0;
+				root->arty_a7_top__DOT__u_soc_top__DOT__u_vga_controller__DOT__v_count = 0;
+				pulse_vga_cycles(top.get(), 2);
+			}
+
+			if (cfg.max_cycles > 0 && cycle_counter >= cfg.max_cycles) {
+				g_sim_running.store(false, std::memory_order_relaxed);
+				break;
 			}
 
 			if (g_fast_snapshot_req.exchange(false, std::memory_order_relaxed)) {
 				snapshot_fast_vram(top.get());
 			}
 		} else {
-			// Pin-Accurate Mode: dual-clock integer phase scheduler (25 MHz vs 83.46 MHz)
+			// Pin-Accurate Mode: dual-clock rising-edge scheduler (25 MHz vs 83.46 MHz)
+			uart.poll_pty_input();
+			bool uart_active = uart.is_busy() ||
+			                   (g_rx_queue_size.load(std::memory_order_relaxed) != 0);
+
 			constexpr uint64_t PIN_EVENTS = 32768;
 			for (uint64_t ev = 0; ev < PIN_EVENTS; ++ev) {
 				if (cfg.max_cycles > 0 && cycle_counter >= cfg.max_cycles) {
-					g_sim_running.store(false);
+					g_sim_running.store(false, std::memory_order_relaxed);
 					break;
 				}
 
-				uint64_t next_ps = std::min(next_cpu_edge_ps, next_vga_edge_ps);
-				sim_time_ps = next_ps;
+				uint64_t next_ps = std::min(next_cpu_rise_ps, next_vga_rise_ps);
+				bool cpu_rising = (next_cpu_rise_ps == next_ps);
+				bool vga_rising = (next_vga_rise_ps == next_ps);
 
-				bool cpu_rising = false;
-				bool vga_rising = false;
-
-				if (next_cpu_edge_ps == next_ps) {
-					clk_cpu_val ^= 1U;
-					cpu_rising = (clk_cpu_val == 1U);
-					root->arty_a7_top__DOT__u_clk_wiz_cpu__DOT__sim_clk_cpu = clk_cpu_val;
-					next_cpu_edge_ps += CPU_HALF_PS;
+				if ((cpu_rising && clk_cpu_val) || (vga_rising && clk_vga_val)) {
+					root->arty_a7_top__DOT__u_clk_wiz_cpu__DOT__sim_clk_cpu = 0;
+					root->arty_a7_top__DOT__u_clk_wiz_vga__DOT__sim_clk_vga = 0;
+					top->eval_step();
+					clk_cpu_val = 0;
+					clk_vga_val = 0;
 				}
-				if (next_vga_edge_ps == next_ps) {
-					clk_vga_val ^= 1U;
-					vga_rising = (clk_vga_val == 1U);
-					root->arty_a7_top__DOT__u_clk_wiz_vga__DOT__sim_clk_vga = clk_vga_val;
-					next_vga_edge_ps += VGA_HALF_PS;
+
+				if (cpu_rising) {
+					clk_cpu_val = 1;
+					root->arty_a7_top__DOT__u_clk_wiz_cpu__DOT__sim_clk_cpu = 1;
+					next_cpu_rise_ps += CPU_PERIOD_PS;
+				} else if (clk_cpu_val) {
+					clk_cpu_val = 0;
+					root->arty_a7_top__DOT__u_clk_wiz_cpu__DOT__sim_clk_cpu = 0;
+				}
+
+				if (vga_rising) {
+					clk_vga_val = 1;
+					root->arty_a7_top__DOT__u_clk_wiz_vga__DOT__sim_clk_vga = 1;
+					next_vga_rise_ps += VGA_PERIOD_PS;
+				} else if (clk_vga_val) {
+					clk_vga_val = 0;
+					root->arty_a7_top__DOT__u_clk_wiz_vga__DOT__sim_clk_vga = 0;
 				}
 
 				top->eval_step();
 
 				if (cpu_rising) {
-					if ((cycle_counter & 4095ULL) == 0) {
-						uart.poll_pty_input();
-					}
-					uint8_t tx_pin = top->uart_tx_pin;
-					if (uart.is_busy() || tx_pin == 0 ||
-					    g_rx_queue_size.load(std::memory_order_relaxed) != 0) {
-						top->uart_rx_pin = uart.step_cpu_cycle(tx_pin);
+					uint8_t tx_pin = root->uart_tx_pin;
+					if (VL_UNLIKELY(uart_active || tx_pin == 0)) {
+						root->uart_rx_pin = uart.step_cpu_cycle(tx_pin);
+						uart_active = uart.is_busy() ||
+						              (g_rx_queue_size.load(std::memory_order_relaxed) != 0);
 					}
 					cycle_counter++;
 				}
 				if (vga_rising) {
-					vga_mon.on_vga_posedge(top->vga_hs, top->vga_vs, top->vga_r,
-					                       top->vga_g, top->vga_b);
+					vga_mon.on_vga_posedge(root->vga_hs, root->vga_vs, root->vga_r,
+					                       root->vga_g, root->vga_b);
 				}
 			}
 		}
@@ -941,10 +1004,10 @@ void cpu_simulation_worker(int argc, char **argv, const SimConfig &cfg,
 		    VgaMode::Fast) {
 			snapshot_fast_vram(top.get());
 		}
-		uint32_t copy_fb[FB_PIXELS];
+		uint16_t copy_fb[FB_PIXELS];
 		{
 			std::lock_guard<std::mutex> lock(g_fb_mutex);
-			std::memcpy(copy_fb, g_front_fb, sizeof(copy_fb));
+			std::memcpy(copy_fb, g_front_fb565, sizeof(copy_fb));
 		}
 		write_ppm_file(cfg.dump_ppm_path, copy_fb);
 		std::cout << "\n[SIM] Wrote VGA frame to " << cfg.dump_ppm_path << "\n";
@@ -1098,6 +1161,7 @@ int main(int argc, char **argv) {
 	uint32_t fps_last_time = SDL_GetTicks();
 	int frames_this_sec = 0;
 	double last_fps = 0.0;
+	uint16_t local_fb565[FB_PIXELS] = {0};
 	uint32_t local_fb[FB_PIXELS] = {0};
 
 	while (g_sim_running.load(std::memory_order_relaxed)) {
@@ -1154,7 +1218,10 @@ int main(int argc, char **argv) {
 		if (g_fb_dirty.exchange(false, std::memory_order_acquire)) {
 			{
 				std::lock_guard<std::mutex> lock(g_fb_mutex);
-				std::memcpy(local_fb, g_front_fb, sizeof(local_fb));
+				std::memcpy(local_fb565, g_front_fb565, sizeof(local_fb565));
+			}
+			for (int i = 0; i < FB_PIXELS; ++i) {
+				local_fb[i] = g_rgb565_to_vga_lut[local_fb565[i]];
 			}
 			SDL_UpdateTexture(texture, nullptr, local_fb,
 			                  FB_WIDTH * static_cast<int>(sizeof(uint32_t)));
